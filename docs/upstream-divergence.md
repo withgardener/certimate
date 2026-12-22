@@ -90,7 +90,7 @@
 
 - `.github/workflows/push_docker_image_ghcr.yml`（新增）：在 `feat/aws-acm-issuer` 分支 push 或手动
   `workflow_dispatch`（可指定 tag，默认 `aws-acm`）时，构建前端 → 用 `Dockerfile_gh` 构建并推送
-  `ghcr.io/withgardener/certimate`（platforms: linux/amd64,linux/arm64；tag：`aws-acm` 与 `sha-<短哈希>`）。
+  `ghcr.io/withgardener/certimate`（platforms: linux/amd64（arm64 需要时再加，QEMU 太慢）；tag：`aws-acm` 与 `sha-<短哈希>`）。
   仅 fork 使用，合并上游时可原样保留，不要带入上游的 GitHub 仓库。
 - `.gitmodules`：子模块 `pkg/sdk3rd-forked` 的 URL 由 `git@github.com:...` 改为 `https://github.com/...`，
   让 GitHub Actions 的 checkout 能直接拉取子模块；上游若改了该 URL，请保留我们的 https 写法。
