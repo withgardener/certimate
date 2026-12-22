@@ -1,0 +1,94 @@
+name: Push Docker Image (GHCR)
+
+on:
+  push:
+    branches:
+      - feat/aws-acm-issuer
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to be used for Docker image"
+        required: true
+        default: "aws-acm"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  prepare-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build UI
+        run: |
+          npm --prefix=./ui ci
+          npm --prefix=./ui run build
+
+      - name: Upload UI build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-build
+          path: ./ui/dist
+          retention-days: 1
+
+  build-and-push:
+    needs: prepare-ui
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: true
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=${{ github.event_name == 'workflow_dispatch' && inputs.tag || 'aws-acm' }}
+            type=sha,format=short
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download UI build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+          path: ./ui/dist
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile_gh
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          sbom: false
