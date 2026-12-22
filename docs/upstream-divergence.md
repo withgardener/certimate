@@ -23,8 +23,17 @@
   `DomainName` = 第一个域名，其余进 `SubjectAlternativeNames`）→ `DescribeCertificate` →
   `ExportCertificate`（随机 ASCII 口令，解密后输出未加密 PEM）。
 - **DNS 验证记录需用户手动添加**：首次运行（域名验证状态仍为 `PENDING_VALIDATION`）时，
-  直接返回包含待添加 CNAME 记录与 zone file 片段的错误，不做轮询等待，也不调用任何 DNS API。
+  会先对每条待验证记录做一次公共 DNS 查询（`net.Resolver.LookupCNAME`，每条 5 秒超时）：
+  - 全部记录已能解析到对应目标（用户已添加记录，只是 ACM 还没把域名标记为 `SUCCESS`）→
+    不报错，继续轮询直到 `ISSUED`（受 `pollTimeout` 约束，默认 30 分钟）；
+  - 有记录查不到或目标不符 → 返回包含待添加 CNAME 记录与 zone file 片段的错误，
+    不轮询等待，也不调用任何 DNS 写入 API。
   添加记录后重新运行即可完成签发。ACM 会复用同域名的验证记录，后续续签无需再改 DNS。
+  查询函数挂在 `Client.lookupCNAME`（函数类型，可在单测中注入替身）。
+- `RequestCertificate` 携带 `IdempotencyToken`（域名列表 + 密钥算法的 SHA-256 前 32 位十六进制），
+  一小时内反复重跑不会在 ACM 中堆出多条 `PENDING_VALIDATION` 的证书请求；
+  同域名、同算法的续签若恰好落在同一小时内，ACM 会返回同一张证书（`previousArn == certificateArn`
+  时跳过旧证书清理）。
 - 不支持的能力（给出明确报错）：`RSA3072`/`RSA4096`/`EC521` 等 ACM 不支持新签发的密钥算法、
   IP 证书、`keySource` 为 `reuse`/`custom`（ACM 由服务端生成私钥）、缺少 `region`。
 - `DisableCommonName` 在 `aws-acm` 模式下被忽略（ACM 的 `DomainName` 必填，签出的证书必定带
