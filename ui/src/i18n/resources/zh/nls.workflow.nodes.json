@@ -2822,6 +2822,30 @@
         "placeholder": "请输入火山引擎 ALB 服务地域（例如：cn-beijing）",
         "tooltip": "这是什么？请参阅 <a href=\"https://www.volcengine.com/docs/6767/127501\" target=\"_blank\">https://www.volcengine.com/docs/6767/127501</a>"
       },
+      "veilx_site_id": {
+        "label": "VeilX 站点 ID",
+        "placeholder": "请输入 VeilX 站点 ID（数字）",
+        "tooltip": "这是什么？请参阅 <a href=\"https://www.veilx.io\" target=\"_blank\">https://www.veilx.io</a>"
+      },
+      "veilx_domain_names": {
+        "label": "待绑定的域名名称（可选）",
+        "placeholder": "请输入域名名称，多个域名用 ; 分隔",
+        "help": "提示：不填写时，将按证书的 SAN 自动匹配站点内域名；填写时，仅绑定此处列出的域名。",
+        "tooltip": "这是什么？请参阅 <a href=\"https://www.veilx.io\" target=\"_blank\">https://www.veilx.io</a>"
+      },
+      "veilx_certificate_name": {
+        "label": "证书名称（可选）",
+        "placeholder": "请输入上传到 VeilX 的证书名称",
+        "help": "提示：不填写时，默认使用「certimate」。"
+      },
+      "veilx_delete_old_certificate": {
+        "label": "删除被替换下来的旧证书",
+        "help": "提示：开启后，绑定完成时会删除不再被任何域名使用的旧证书；仍被其它域名使用的旧证书不会删除。",
+        "switch": {
+          "on": "启用",
+          "off": "禁用"
+        }
+      },
       "volcengine_alb_deploy_target": {
         "option": {
           "loadbalancer": {

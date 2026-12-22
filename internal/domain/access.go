@@ -686,6 +686,11 @@ type AccessConfigForUpyun struct {
 	Password string `json:"password"`
 }
 
+type AccessConfigForVeilX struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
 type AccessConfigForVercel struct {
 	ApiAccessToken string `json:"apiAccessToken"`
 	TeamId         string `json:"teamId,omitempty"`

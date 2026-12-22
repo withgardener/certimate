@@ -96,3 +96,61 @@
   仅 fork 使用，合并上游时可原样保留，不要带入上游的 GitHub 仓库。
 - `.gitmodules`：子模块 `pkg/sdk3rd-forked` 的 URL 由 `git@github.com:...` 改为 `https://github.com/...`，
   让 GitHub Actions 的 checkout 能直接拉取子模块；上游若改了该 URL，请保留我们的 https 写法。
+
+## 5. 新增部署提供商：veilx.io（`veilx`）
+
+把签发好的证书上传到 veilx.io（CDN 平台）并绑定到站点域名上。纯加法改动，未触碰上游任何既有 provider。
+
+| 文件 | 改动 |
+| --- | --- |
+| `internal/domain/provider.go` | 新增 `AccessProviderTypeVeilX = AccessProviderType("veilx")`（ASCII 顺序插在 `upyun` 之后）、`DeploymentProviderTypeVeilX = DeploymentProviderType(AccessProviderTypeVeilX)`（插在 `upyun-file` 之后） |
+| `internal/domain/access.go` | 新增 `AccessConfigForVeilX{ Username, Password }`（`json:"username"` / `json:"password"`） |
+| `pkg/core/deployer/providers/veilx/` | **新增包**：`veilx.go`（`core.Deployer` 实现，内置 resty HTTP 客户端，未新增 `pkg/sdk3rd` 包）+ `veilx_test.go`（`httptest` 假服务单测） |
+| `internal/certmgmt/deployers/sp_veilx.go` | **新增**：`Registries.MustRegister(domain.DeploymentProviderTypeVeilX, …)` |
+| `ui/src/domain/provider.ts` | `ACCESS_PROVIDERS` 新增 `VEILX`、`accessProvidersMap` 新增 `veilx`（`ACCESS_USAGES.HOSTING`）、`DEPLOYMENT_PROVIDERS` 新增 `VEILX`、`deploymentProvidersMap` 新增 `[VEILX, "provider.veilx", DEPLOYMENT_CATEGORIES.CDN]`（均在 ASCII 顺序位插入） |
+| `ui/public/imgs/providers/veilx.svg` | **新增**：占位品牌图标（与 Cdnfly 等同类文字 SVG 风格） |
+| `ui/src/components/access/forms/AccessConfigFieldsProviderVeilX.tsx` | **新增**：账号密码表单（`username`/`password`），已在 `AccessConfigFieldsProvider.tsx` 注册 |
+| `ui/src/components/workflow/designer/forms/BizDeployNodeConfigFieldsProviderVeilX.tsx` | **新增**：部署配置表单（`siteId`/`domainNames`/`certificateName`/`deleteOldCertificate`），已在 `BizDeployNodeConfigFieldsProvider.tsx` 注册 |
+| `ui/src/i18n/resources/{zh,en}/nls.provider.json` | 新增 `"veilx": "VeilX"` |
+| `ui/src/i18n/resources/{zh,en}/nls.access.json` | 新增 `veilx_username`、`veilx_password` |
+| `ui/src/i18n/resources/{zh,en}/nls.workflow.nodes.json` | 新增 `workflow_node.deploy.form.veilx_site_id`、`…veilx_domain_names`、`…veilx_certificate_name`、`…veilx_delete_old_certificate` |
+
+接口步骤（每次 `Deploy` 全量重跑）：
+
+1. `POST {baseUrl}/login`，JSON `{"username","password"}` → `data.token`（JWT），后续请求带 `Authorization: Bearer <token>`。
+2. `GET {baseUrl}/site/{siteId}/domain_name` → 站点域名列表（`id`、`domain_name`、`certificate_enable`、`certificate_id`）。
+3. 选定待绑定域名：配置了 `domainNames` 时按名称匹配（忽略大小写，未找到直接报错）；否则按证书 SAN 自动匹配（精确 + 通配符，复用 `pkg/utils/cert/hostname.IsMatchByCertificate`），无匹配时报错并列出站点内域名与证书覆盖的主机名。
+4. `POST {baseUrl}/certificate`，JSON `{"name","description":"","ssl_pem","ssl_key"}`，其中 `ssl_pem` / `ssl_key` 是**完整 PEM 文本的 Base64 编码字符串**（不是原文 PEM）→ `data.id`。
+5. 逐个 `PUT {baseUrl}/site/{siteId}/domain_name/certificate`，JSON `{"domain_name_id","certificate_enable":true,"certificate_id"}`。
+6. 若开启 `deleteOldCertificate`：重新拉一次域名列表，对被替换下来的旧 `certificate_id`（`!=` 新 id、且站点内已无任何域名引用）调用 `DELETE {baseUrl}/certificate/{id}`；删除失败只记 warn，不影响部署结果。
+
+行为约束与配置项：
+
+- `DeployerConfig`：`BaseUrl`（默认 `https://www.veilx.io/prod-api`，仅用于对接自建/测试网关）、`Username`、`Password`、`SiteId`（必填，`<= 0` 直接报错）、`DomainNames`（选填，`;`/`,`/空白分隔，自动去重）、`CertificateName`（默认 `certimate`）、`DeleteOldCertificate`（默认关）、`Timeout`（秒，默认 30）、`AllowInsecureConnections`。
+- 节点扩展配置（`providerConfig`）与 `sp_veilx.go` 的键名：`siteId`、`domainNames`、`certificateName`、`deleteOldCertificate`、`timeout`、`baseUrl`、`allowInsecureConnections`。
+- 先选定域名再上传证书：无匹配域名时不会在 veilx.io 上留下孤立证书。
+- 判定「旧证书仍在使用」时只看站点域名列表里的 `certificate_id`，不区分 `certificate_enable`，宁可少删。
+- 所有响应同时校验 HTTP 状态码与 JSON 业务码 `code == 200`；日志不打印 token、也不打印响应正文（`login` 响应正文含 JWT）。
+- 显式 `domainNames` 模式不强制证书覆盖域名，仅在覆盖不到时记一条 warn（与 1Panel 的 `specified` 匹配模式语义一致）。
+- 该 provider 为 SaaS 端点，未开启 resty 自动重试，避免 `POST /certificate` 重试时在对方账号里重复上传证书。
+
+UI 表单校验要点：
+
+- 表单的 `getSchema` 只对已挂载的 veilx 字段生效（`providerConfig` 在父表单里是 `z.any()`，其它 provider 选择不受影响）；`siteId` 采用「`z.union([z.string(), z.int().positive()]).nullish()` + `superRefine` 里 `z.coerce.number().int().positive()`」写法，`Input type="number"` 清空时不会误报「流程编排未就绪」。
+- 其它字段全部可选（`domainNames`/`certificateName` 为 `nullish()`，`deleteOldCertificate` 为 `boolean().nullish()`，初始值 `false`）。
+- 未在 `ui/src/domain/provider.ts` 之外新增 provider 常量；`ui` 侧无需改动任何既有 provider 的表单或顺序。
+
+合并上游时的核对点：
+
+1. `internal/domain/provider.go`：`AccessProviderTypeVeilX` 仍在 `AccessProviderTypeUpyun` 与 `AccessProviderTypeVercel` 之间，
+   `DeploymentProviderTypeVeilX` 仍在 `DeploymentProviderTypeUpyunFile` 与 `DeploymentProviderTypeVercel` 之间。
+2. `internal/domain/access.go`：`AccessConfigForVeilX` 未被上游同名结构覆盖；上游若给 `AccessConfigFor*` 加公共字段，无需同步。
+3. `pkg/core/deployer/providers/veilx/`：上游若调整 `core.Deployer` 接口（如 `Deploy` 签名）或 `pkg/utils/cert/hostname`、`pkg/utils/cert/x509` 的函数名，需同步本包。
+4. `internal/certmgmt/deployers/sp_veilx.go`：确认 `xmaps.GetInt64/GetString/GetBool/GetInt` 与 `ProviderFactoryOptions` 字段未改名。
+5. `ui/src/domain/provider.ts`：确认 `ACCESS_PROVIDERS.VEILX`/`DEPLOYMENT_PROVIDERS.VEILX` 与 `accessProvidersMap`/`deploymentProvidersMap` 的两处映射仍在，
+   图标文件名仍为 `veilx.svg`，`usages` 仍包含 `ACCESS_USAGES.HOSTING`（否则部署节点里选不中授权）。
+6. `ui/src/components/access/forms/AccessConfigFieldsProvider.tsx` 与
+   `ui/src/components/workflow/designer/forms/BizDeployNodeConfigFieldsProvider.tsx`：两个注册表（import + map 项）都要保留，
+   上游若重排这两个文件，需把 veilx 的两行一并搬过去并保持 ASCII 排序。
+7. i18n 三组 key（`provider.veilx`、`access.form.veilx_*`、`workflow_node.deploy.form.veilx_*`）需与表单引用完全一致，中英文档同时存在。
+8. 回归：`go test ./pkg/core/deployer/providers/veilx/...`（假 veilx 服务的单元测试，不依赖真实账号）与 `cd ui && npm run build`。

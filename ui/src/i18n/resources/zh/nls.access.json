@@ -1628,6 +1628,15 @@
       "placeholder": "请输入又拍云子账号密码",
       "tooltip": "这是什么？请参阅 <a href=\"https://console.upyun.com/account/subaccount/\" target=\"_blank\">https://console.upyun.com/account/subaccount/</a><br>请关闭该账号的二次登录验证。"
     },
+    "veilx_username": {
+      "label": "VeilX 账号用户名",
+      "placeholder": "请输入 VeilX 账号用户名"
+    },
+    "veilx_password": {
+      "label": "VeilX 账号密码",
+      "placeholder": "请输入 VeilX 账号密码",
+      "tooltip": "这是什么？请参阅 <a href=\"https://www.veilx.io\" target=\"_blank\">https://www.veilx.io</a>"
+    },
     "vercel_api_access_token": {
       "label": "Vercel API Access Token",
       "placeholder": "请输入 Vercel API Access Token",

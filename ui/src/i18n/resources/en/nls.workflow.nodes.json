@@ -2823,6 +2823,30 @@
         "placeholder": "Please enter VolcEngine ALB region (e.g. cn-beijing)",
         "tooltip": "For more information, see <a href=\"https://www.volcengine.com/docs/6767/127501?lang=en\" target=\"_blank\">https://www.volcengine.com/docs/6767/127501</a>"
       },
+      "veilx_site_id": {
+        "label": "VeilX site ID",
+        "placeholder": "Please enter VeilX site ID (number)",
+        "tooltip": "For more information, see <a href=\"https://www.veilx.io\" target=\"_blank\">https://www.veilx.io</a>"
+      },
+      "veilx_domain_names": {
+        "label": "Domain names to bind (Optional)",
+        "placeholder": "Please enter domain names, separate multiple domain names with ;",
+        "help": "Tip: If left blank, domain names in the site are matched by the certificate SAN automatically; otherwise only the domain names listed here are bound.",
+        "tooltip": "For more information, see <a href=\"https://www.veilx.io\" target=\"_blank\">https://www.veilx.io</a>"
+      },
+      "veilx_certificate_name": {
+        "label": "Certificate name (Optional)",
+        "placeholder": "Please enter the certificate name uploaded to VeilX",
+        "help": "Tip: If left blank, \"certimate\" is used by default."
+      },
+      "veilx_delete_old_certificate": {
+        "label": "Delete replaced certificates",
+        "help": "Tip: When enabled, old certificates that are no longer used by any domain name are deleted after binding; old certificates still used by other domain names are kept.",
+        "switch": {
+          "on": "On",
+          "off": "Off"
+        }
+      },
       "volcengine_alb_deploy_target": {
         "option": {
           "loadbalancer": {

@@ -1629,6 +1629,15 @@
       "placeholder": "Please enter UPYUN subaccount password",
       "tooltip": "For more information, see <a href=\"https://console.upyun.com/account/subaccount/\" target=\"_blank\">https://console.upyun.com/account/subaccount/</a>"
     },
+    "veilx_username": {
+      "label": "VeilX username",
+      "placeholder": "Please enter VeilX username"
+    },
+    "veilx_password": {
+      "label": "VeilX password",
+      "placeholder": "Please enter VeilX password",
+      "tooltip": "For more information, see <a href=\"https://www.veilx.io\" target=\"_blank\">https://www.veilx.io</a>"
+    },
     "vercel_api_access_token": {
       "label": "Vercel API access token",
       "placeholder": "Please enter Vercel API access token",

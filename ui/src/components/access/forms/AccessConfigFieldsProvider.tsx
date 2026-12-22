@@ -119,6 +119,7 @@ import AccessConfigFieldsProviderTodayNIC from "./AccessConfigFieldsProviderToda
 import AccessConfigFieldsProviderUCloud from "./AccessConfigFieldsProviderUCloud";
 import AccessConfigFieldsProviderUniCloud from "./AccessConfigFieldsProviderUniCloud";
 import AccessConfigFieldsProviderUpyun from "./AccessConfigFieldsProviderUpyun";
+import AccessConfigFieldsProviderVeilX from "./AccessConfigFieldsProviderVeilX";
 import AccessConfigFieldsProviderVercel from "./AccessConfigFieldsProviderVercel";
 import AccessConfigFieldsProviderVolcEngine from "./AccessConfigFieldsProviderVolcEngine";
 import AccessConfigFieldsProviderVultr from "./AccessConfigFieldsProviderVultr";
@@ -253,6 +254,7 @@ const providerComponentMap: Partial<Record<AccessProviderType, React.ComponentTy
   [ACCESS_PROVIDERS.UCLOUD]: AccessConfigFieldsProviderUCloud,
   [ACCESS_PROVIDERS.UNICLOUD]: AccessConfigFieldsProviderUniCloud,
   [ACCESS_PROVIDERS.UPYUN]: AccessConfigFieldsProviderUpyun,
+  [ACCESS_PROVIDERS.VEILX]: AccessConfigFieldsProviderVeilX,
   [ACCESS_PROVIDERS.VERCEL]: AccessConfigFieldsProviderVercel,
   [ACCESS_PROVIDERS.VOLCENGINE]: AccessConfigFieldsProviderVolcEngine,
   [ACCESS_PROVIDERS.VULTR]: AccessConfigFieldsProviderVultr,
