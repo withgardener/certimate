@@ -16,6 +16,7 @@ import (
 	"github.com/xhit/go-str2duration/v2"
 
 	"github.com/certimate-go/certimate/internal/certacme"
+	"github.com/certimate-go/certimate/internal/certawsacm"
 	"github.com/certimate-go/certimate/internal/domain"
 	"github.com/certimate-go/certimate/internal/repository"
 	"github.com/certimate-go/certimate/internal/settings"
@@ -230,6 +231,11 @@ func (ne *bizApplyNodeExecutor) checkCanSkip(execCtx *NodeExecutionContext, last
 }
 
 func (ne *bizApplyNodeExecutor) execObtainCertificate(execCtx *NodeExecutionContext, nodeCfg *domain.WorkflowNodeConfigForBizApply, lastCertificate *domain.Certificate) (*certacme.ObtainCertificateResponse, error) {
+	// AWS Certificate Manager 不使用 ACME 协议，单独处理
+	if nodeCfg.CAProvider == domain.CAProviderTypeAWSCertificateManager.String() {
+		return ne.execObtainCertificateByAWSCertificateManager(execCtx, nodeCfg, lastCertificate)
+	}
+
 	// 读取私钥算法
 	// 如果复用私钥，则保持算法一致
 	keyAlgorithm := domain.CertificateKeyAlgorithmType(nodeCfg.KeyAlgorithm)
@@ -526,6 +532,52 @@ func (ne *bizApplyNodeExecutor) setVariablesOfResult(execCtx *NodeExecutionConte
 	execRes.AddVariableWithScope(execCtx.Node.Id, stateVarKeyCertificateHoursLeft, vHoursLeft, stateValTypeNumber)
 	execRes.AddVariableWithScope(execCtx.Node.Id, stateVarKeyCertificateDaysLeft, vDaysLeft, stateValTypeNumber)
 	execRes.AddVariableWithScope(execCtx.Node.Id, stateVarKeyCertificateValidity, vValidity, stateValTypeBoolean)
+}
+
+func (ne *bizApplyNodeExecutor) execObtainCertificateByAWSCertificateManager(execCtx *NodeExecutionContext, nodeCfg *domain.WorkflowNodeConfigForBizApply, lastCertificate *domain.Certificate) (*certacme.ObtainCertificateResponse, error) {
+	// 读取 CA 提供商授权（AWS）
+	caAccessConfig := make(map[string]any)
+	if nodeCfg.CAProviderAccessId != "" {
+		if access, err := ne.accessRepo.GetById(execCtx.Context(), nodeCfg.CAProviderAccessId); err != nil {
+			return nil, fmt.Errorf("failed to get access #%s record: %w", nodeCfg.CAProviderAccessId, err)
+		} else {
+			caAccessConfig = access.Config
+		}
+	}
+
+	// 初始化 AWS Certificate Manager 客户端
+	// 注意：节点配置中的质询提供商（provider）等字段在 aws-acm 模式下不生效，
+	// 域名验证记录（CNAME）需要用户手动添加
+	acmClient, err := certawsacm.NewClient(&certawsacm.Options{
+		Logger:                   ne.logger,
+		CAProviderAccessConfig:   caAccessConfig,
+		CAProviderExtendedConfig: nodeCfg.CAProviderConfig,
+	})
+	if err != nil {
+		ne.logger.Warn("could not initialize aws acm client")
+		return nil, err
+	}
+
+	// 执行申请证书请求
+	request := &certawsacm.ObtainCertificateRequest{
+		DomainOrIPs:  lo.Concat(nodeCfg.Domains, nodeCfg.IPAddrs),
+		KeyAlgorithm: domain.CertificateKeyAlgorithmType(nodeCfg.KeyAlgorithm),
+		KeySource:    nodeCfg.KeySource,
+		// AWS ACM 无法关闭 CommonName，该选项在 aws-acm 模式下会被忽略
+		DisableCommonName: nodeCfg.DisableCommonName,
+	}
+	// 上一次申请的 ACM 证书 ARN 保存在 ACMECertificateUrl 字段中，签发成功后会尝试清理
+	if lastCertificate != nil {
+		request.PreviousCertificateArn = lastCertificate.ACMECertificateUrl
+	}
+
+	obtainResp, err := acmClient.ObtainCertificate(execCtx.Context(), request)
+	if err != nil {
+		ne.logger.Warn("could not obtain certificate")
+		return nil, err
+	}
+
+	return obtainResp, nil
 }
 
 func newBizApplyNodeExecutor() NodeExecutor {
