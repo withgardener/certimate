@@ -2823,8 +2823,9 @@
         "tooltip": "这是什么？请参阅 <a href=\"https://www.volcengine.com/docs/6767/127501\" target=\"_blank\">https://www.volcengine.com/docs/6767/127501</a>"
       },
       "veilx_site_id": {
-        "label": "VeilX 站点 ID",
-        "placeholder": "请输入 VeilX 站点 ID（数字）",
+        "label": "VeilX 站点 ID（可填多个）",
+        "placeholder": "请输入 VeilX 站点 ID，多个站点用 ; 分隔（例如：129;130）",
+        "help": "提示：可同时填写多个站点 ID，用分号（;）、逗号（,）或顿号（、）分隔；每个站点都会按下面的域名匹配规则处理。",
         "tooltip": "这是什么？请参阅 <a href=\"https://www.veilx.io\" target=\"_blank\">https://www.veilx.io</a>"
       },
       "veilx_domain_names": {

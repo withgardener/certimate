@@ -5,6 +5,10 @@ import { z } from "zod";
 
 import { useFormNestedFieldsContext } from "./_context";
 
+// VeilX 站点 ID 分隔符：分号、逗号、顿号或空白字符
+const SITE_ID_SEPARATOR_PATTERN = /[,;、\s]+/;
+const SITE_ID_SEGMENT_PATTERN = /^\d+$/;
+
 const BizDeployNodeConfigFieldsProviderVeilX = () => {
   const { i18n, t } = useTranslation();
 
@@ -21,10 +25,11 @@ const BizDeployNodeConfigFieldsProviderVeilX = () => {
         name={[parentNamePath, "siteId"]}
         initialValue={initialValues.siteId}
         label={t("workflow_node.deploy.form.veilx_site_id.label")}
+        extra={t("workflow_node.deploy.form.veilx_site_id.help")}
         rules={[formRule]}
         tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.deploy.form.veilx_site_id.tooltip") }}></span>}
       >
-        <Input type="number" placeholder={t("workflow_node.deploy.form.veilx_site_id.placeholder")} />
+        <Input allowClear placeholder={t("workflow_node.deploy.form.veilx_site_id.placeholder")} />
       </Form.Item>
 
       <Form.Item
@@ -64,8 +69,16 @@ const BizDeployNodeConfigFieldsProviderVeilX = () => {
   );
 };
 
+// 检查站点 ID 列表：非空，且每个片段都是正整数
+const isSiteIdListValid = (value: string): boolean => {
+  const segments = value.split(SITE_ID_SEPARATOR_PATTERN).filter((s) => s.length > 0);
+  if (segments.length === 0) return false;
+  return segments.every((s) => SITE_ID_SEGMENT_PATTERN.test(s) && Number(s) > 0);
+};
+
 const getInitialValues = (): Nullish<z.infer<ReturnType<typeof getSchema>>> => {
   return {
+    siteId: "",
     domainNames: "",
     certificateName: "",
     deleteOldCertificate: false,
@@ -77,18 +90,19 @@ const getSchema = ({ i18n = getI18n() }: { i18n?: ReturnType<typeof getI18n> }) 
 
   return z
     .object({
-      siteId: z.union([z.string(), z.int().positive()]).nullish(),
+      // 老配置里 siteId 存的是 number，现在表单里是支持多值的字符串，两者都要能通过
+      siteId: z.union([z.string(), z.number()]).nullish(),
       domainNames: z.string().nullish(),
       certificateName: z.string().nullish(),
       deleteOldCertificate: z.boolean().nullish(),
     })
     .superRefine((values, ctx) => {
-      const scSiteId = z.coerce.number().int().positive();
-      const spSiteId = scSiteId.safeParse(values.siteId);
+      const scSiteId = z.string().refine((v) => isSiteIdListValid(v), t("workflow_node.deploy.form.veilx_site_id.placeholder"));
+      const spSiteId = scSiteId.safeParse(values.siteId == null ? "" : String(values.siteId));
       if (!spSiteId.success) {
         ctx.addIssue({
           code: "custom",
-          message: t("workflow_node.deploy.form.veilx_site_id.placeholder"),
+          message: z.treeifyError(spSiteId.error).errors.join(),
           path: ["siteId"],
         });
       }

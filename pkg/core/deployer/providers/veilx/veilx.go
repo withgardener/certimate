@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -46,8 +48,10 @@ type DeployerConfig struct {
 	Username string `json:"username"`
 	// veilx.io 账号密码。
 	Password string `json:"password"`
-	// 站点 ID。
-	SiteId int64 `json:"siteId"`
+	// 站点 ID 列表。
+	// 支持同时配置多个站点（如 129;130;131）。
+	// 见 [ParseSiteIds]。
+	SiteIds []int64 `json:"siteIds,omitempty"`
 	// 待绑定证书的域名名称列表（多个域名用分号或逗号分隔）。
 	// 选填。零值时按证书 SAN 自动匹配站点内域名。
 	DomainNames string `json:"domainNames,omitempty"`
@@ -109,8 +113,9 @@ func (d *Deployer) Deploy(ctx context.Context, certPEM, privkeyPEM string) (*Dep
 	}
 
 	// 参数校验
-	if d.config.SiteId <= 0 {
-		return nil, fmt.Errorf("invalid site id: '%d'", d.config.SiteId)
+	siteIds, err := normalizeSiteIds(d.config.SiteIds)
+	if err != nil {
+		return nil, err
 	}
 
 	// 登录，获取访问令牌
@@ -119,21 +124,26 @@ func (d *Deployer) Deploy(ctx context.Context, certPEM, privkeyPEM string) (*Dep
 		return nil, err
 	}
 
-	// 获取站点域名列表
-	siteDomains, err := d.listSiteDomains(ctx, token)
-	if err != nil {
-		return nil, err
+	// 逐个站点获取域名列表
+	siteDomainLists := make([]siteDomainList, 0, len(siteIds))
+	for _, siteId := range siteIds {
+		siteDomains, err := d.listSiteDomains(ctx, token, siteId)
+		if err != nil {
+			return nil, err
+		}
+
+		siteDomainLists = append(siteDomainLists, siteDomainList{SiteId: siteId, Domains: siteDomains})
 	}
 
 	// 确定待绑定的域名（先确定目标，避免无匹配域名时在 veilx.io 上留下孤立证书）
-	targetDomains, err := d.selectTargetDomains(siteDomains, certX509)
+	targetDomains, err := d.selectTargetDomains(siteDomainLists, certX509)
 	if err != nil {
 		return nil, err
 	}
 
-	d.logger.Info("found domain names to deploy", slog.Int("domainCount", len(targetDomains)))
+	d.logger.Info("found domain names to deploy", slog.Any("siteIds", siteIds), slog.Int("domainCount", len(targetDomains)))
 
-	// 上传证书
+	// 上传证书（多个站点共用同一份上传结果）
 	certId, err := d.uploadCertificate(ctx, token, certPEM, privkeyPEM)
 	if err != nil {
 		return nil, err
@@ -141,19 +151,19 @@ func (d *Deployer) Deploy(ctx context.Context, certPEM, privkeyPEM string) (*Dep
 
 	// 逐个绑定证书
 	replacedCertIds := make([]int64, 0)
-	for _, siteDomain := range targetDomains {
-		if err := d.bindDomainCertificate(ctx, token, siteDomain.Id, certId); err != nil {
+	for _, targetDomain := range targetDomains {
+		if err := d.bindDomainCertificate(ctx, token, targetDomain.SiteId, targetDomain.DomainNameId(), certId); err != nil {
 			return nil, err
 		}
 
-		if siteDomain.CertificateId > 0 && siteDomain.CertificateId != certId {
-			replacedCertIds = append(replacedCertIds, siteDomain.CertificateId)
+		if oldCertId := targetDomain.OldCertificateId(); oldCertId > 0 && oldCertId != certId {
+			replacedCertIds = append(replacedCertIds, oldCertId)
 		}
 	}
 
 	// 清理被替换下来的旧证书（删除失败只记录警告，不影响部署结果）
 	if d.config.DeleteOldCertificate && len(replacedCertIds) > 0 {
-		d.deleteOldCertificates(ctx, token, certId, replacedCertIds)
+		d.deleteOldCertificates(ctx, token, certId, replacedCertIds, siteIds)
 	}
 
 	return &DeployResult{}, nil
@@ -173,6 +183,30 @@ type siteDomain struct {
 	DomainName        string `json:"domain_name"`
 	CertificateEnable bool   `json:"certificate_enable"`
 	CertificateId     int64  `json:"certificate_id"`
+}
+
+// 单个站点的域名列表。
+type siteDomainList struct {
+	SiteId  int64
+	Domains []siteDomain
+}
+
+// 待绑定证书的站点域名。
+type targetDomain struct {
+	// 域名所属站点 ID。
+	SiteId int64
+	// 站点域名。
+	SiteDomain siteDomain
+}
+
+// 域名 ID。
+func (t targetDomain) DomainNameId() int64 {
+	return t.SiteDomain.Id
+}
+
+// 绑定前该域名正在使用的证书 ID（零值表示原本没有绑定证书）。
+func (t targetDomain) OldCertificateId() int64 {
+	return t.SiteDomain.CertificateId
 }
 
 // 登录，获取访问令牌（JWT）。
@@ -231,34 +265,34 @@ func (d *Deployer) uploadCertificate(ctx context.Context, token, certPEM, privke
 	return respData.Id, nil
 }
 
-// 获取站点域名列表。
-func (d *Deployer) listSiteDomains(ctx context.Context, token string) ([]siteDomain, error) {
-	res, err := d.sendRequest(ctx, token, http.MethodGet, fmt.Sprintf("/site/%d/domain_name", d.config.SiteId), nil)
+// 获取指定站点的域名列表。
+func (d *Deployer) listSiteDomains(ctx context.Context, token string, siteId int64) ([]siteDomain, error) {
+	res, err := d.sendRequest(ctx, token, http.MethodGet, fmt.Sprintf("/site/%d/domain_name", siteId), nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get site domain names: %w", err)
+		return nil, fmt.Errorf("failed to get site domain names of site '%d': %w", siteId, err)
 	}
 
 	var siteDomains []siteDomain
 	if err := decodeResponseData(res, &siteDomains); err != nil {
-		return nil, fmt.Errorf("failed to get site domain names: %w", err)
+		return nil, fmt.Errorf("failed to get site domain names of site '%d': %w", siteId, err)
 	}
 
-	d.logger.Debug("veilx.io site domain names fetched", slog.Int64("siteId", d.config.SiteId), slog.Int("domainCount", len(siteDomains)))
+	d.logger.Debug("veilx.io site domain names fetched", slog.Int64("siteId", siteId), slog.Int("domainCount", len(siteDomains)))
 	return siteDomains, nil
 }
 
-// 绑定证书到指定域名。
-func (d *Deployer) bindDomainCertificate(ctx context.Context, token string, domainNameId, certId int64) error {
+// 绑定证书到指定站点下的指定域名。
+func (d *Deployer) bindDomainCertificate(ctx context.Context, token string, siteId, domainNameId, certId int64) error {
 	reqBody := map[string]any{
 		"domain_name_id":     domainNameId,
 		"certificate_enable": true,
 		"certificate_id":     certId,
 	}
-	if _, err := d.sendRequest(ctx, token, http.MethodPut, fmt.Sprintf("/site/%d/domain_name/certificate", d.config.SiteId), reqBody); err != nil {
-		return fmt.Errorf("failed to bind certificate to domain name ('%d'): %w", domainNameId, err)
+	if _, err := d.sendRequest(ctx, token, http.MethodPut, fmt.Sprintf("/site/%d/domain_name/certificate", siteId), reqBody); err != nil {
+		return fmt.Errorf("failed to bind certificate to domain name ('%d') of site '%d': %w", domainNameId, siteId, err)
 	}
 
-	d.logger.Info("ssl certificate bound to domain name", slog.Int64("domainNameId", domainNameId), slog.Int64("certificateId", certId))
+	d.logger.Info("ssl certificate bound to domain name", slog.Int64("siteId", siteId), slog.Int64("domainNameId", domainNameId), slog.Int64("certificateId", certId))
 	return nil
 }
 
@@ -272,19 +306,22 @@ func (d *Deployer) deleteCertificate(ctx context.Context, token string, certId i
 }
 
 // 删除被替换下来的旧证书。
-// 仍被站点内其它域名引用的证书不会被删除；删除失败只记录警告。
-func (d *Deployer) deleteOldCertificates(ctx context.Context, token string, newCertId int64, replacedCertIds []int64) {
-	// 重新获取站点域名列表，确认旧证书是否仍在使用中
-	siteDomains, err := d.listSiteDomains(ctx, token)
-	if err != nil {
-		d.logger.Warn("failed to get site domain names before deleting old certificates", slog.Any("error", err))
-		return
-	}
-
+// 仍被已列出站点中其它域名引用的证书不会被删除；删除失败只记录警告。
+// 若任一站点域名列表拉取失败，则放弃本次清理（宁可少删）。
+func (d *Deployer) deleteOldCertificates(ctx context.Context, token string, newCertId int64, replacedCertIds []int64, siteIds []int64) {
+	// 重新获取各站点域名列表，确认旧证书是否仍在使用中
 	inUseCertIds := make(map[int64]bool)
-	for _, siteDomain := range siteDomains {
-		if siteDomain.CertificateId > 0 {
-			inUseCertIds[siteDomain.CertificateId] = true
+	for _, siteId := range siteIds {
+		siteDomains, err := d.listSiteDomains(ctx, token, siteId)
+		if err != nil {
+			d.logger.Warn("failed to get site domain names before deleting old certificates", slog.Int64("siteId", siteId), slog.Any("error", err))
+			return
+		}
+
+		for _, siteDomain := range siteDomains {
+			if siteDomain.CertificateId > 0 {
+				inUseCertIds[siteDomain.CertificateId] = true
+			}
 		}
 	}
 
@@ -304,18 +341,21 @@ func (d *Deployer) deleteOldCertificates(ctx context.Context, token string, newC
 }
 
 // 确定待绑定的域名。
-//   - 若配置了 domainNames，则按域名名称匹配（忽略大小写）；
-//   - 否则按证书 SAN 自动匹配（精确匹配 + 通配符匹配）。
-func (d *Deployer) selectTargetDomains(siteDomains []siteDomain, certX509 *x509.Certificate) ([]siteDomain, error) {
+//   - 若配置了 domainNames，则在所有已列出站点的域名中按名称匹配（忽略大小写）；
+//   - 否则在每个已列出站点中按证书 SAN 自动匹配（精确匹配 + 通配符匹配），
+//     任一站点一个都没匹配到即报错。
+func (d *Deployer) selectTargetDomains(siteDomainLists []siteDomainList, certX509 *x509.Certificate) ([]targetDomain, error) {
 	if domainNames := splitDomainNames(d.config.DomainNames); len(domainNames) > 0 {
-		targetDomains := make([]siteDomain, 0)
+		targetDomains := make([]targetDomain, 0)
 		missingDomainNames := make([]string, 0)
 		for _, domainName := range domainNames {
 			matched := false
-			for _, siteDomain := range siteDomains {
-				if strings.EqualFold(strings.TrimSpace(siteDomain.DomainName), domainName) {
-					targetDomains = append(targetDomains, siteDomain)
-					matched = true
+			for _, siteDomainList := range siteDomainLists {
+				for _, siteDomain := range siteDomainList.Domains {
+					if strings.EqualFold(strings.TrimSpace(siteDomain.DomainName), domainName) {
+						targetDomains = append(targetDomains, targetDomain{SiteId: siteDomainList.SiteId, SiteDomain: siteDomain})
+						matched = true
+					}
 				}
 			}
 			if !matched {
@@ -324,35 +364,49 @@ func (d *Deployer) selectTargetDomains(siteDomains []siteDomain, certX509 *x509.
 		}
 
 		if len(missingDomainNames) > 0 {
-			return nil, fmt.Errorf("domain names not found in site '%d': [%s]; available domain names: [%s]",
-				d.config.SiteId,
+			return nil, fmt.Errorf("domain names not found in sites %s: [%s]; available domain names: %s",
+				formatSiteIds(siteDomainLists),
 				strings.Join(missingDomainNames, ", "),
-				strings.Join(getSiteDomainNames(siteDomains), ", "),
+				describeSiteDomainLists(siteDomainLists),
 			)
 		}
 
 		// 显式指定域名时不强制要求证书覆盖，仅提示
-		for _, siteDomain := range targetDomains {
-			if !xcerthostname.IsMatchByCertificate(certX509, siteDomain.DomainName) {
-				d.logger.Warn("the certificate does not cover the specified domain name", slog.String("domainName", siteDomain.DomainName))
+		for _, targetDomain := range targetDomains {
+			if !xcerthostname.IsMatchByCertificate(certX509, targetDomain.SiteDomain.DomainName) {
+				d.logger.Warn("the certificate does not cover the specified domain name",
+					slog.Int64("siteId", targetDomain.SiteId),
+					slog.String("domainName", targetDomain.SiteDomain.DomainName),
+				)
 			}
 		}
 
 		return targetDomains, nil
 	}
 
-	targetDomains := make([]siteDomain, 0)
-	for _, siteDomain := range siteDomains {
-		if xcerthostname.IsMatchByCertificate(certX509, siteDomain.DomainName) {
-			targetDomains = append(targetDomains, siteDomain)
+	targetDomains := make([]targetDomain, 0)
+	unmatchedSites := make([]string, 0)
+	for _, siteDomainList := range siteDomainLists {
+		matchedCount := 0
+		for _, siteDomain := range siteDomainList.Domains {
+			if xcerthostname.IsMatchByCertificate(certX509, siteDomain.DomainName) {
+				targetDomains = append(targetDomains, targetDomain{SiteId: siteDomainList.SiteId, SiteDomain: siteDomain})
+				matchedCount++
+			}
+		}
+
+		if matchedCount == 0 {
+			unmatchedSites = append(unmatchedSites, fmt.Sprintf("site '%d' (domain names: [%s])",
+				siteDomainList.SiteId,
+				strings.Join(getSiteDomainNames(siteDomainList.Domains), ", "),
+			))
 		}
 	}
 
-	if len(targetDomains) == 0 {
-		return nil, fmt.Errorf("no matching domain names in site '%d': the certificate covers [%s], but the site has [%s]",
-			d.config.SiteId,
+	if len(unmatchedSites) > 0 {
+		return nil, fmt.Errorf("no matching domain names in the following sites: %s; the certificate covers [%s]",
+			strings.Join(unmatchedSites, ", "),
 			strings.Join(getCertCoveredNames(certX509), ", "),
-			strings.Join(getSiteDomainNames(siteDomains), ", "),
 		)
 	}
 
@@ -445,6 +499,153 @@ func getSiteDomainNames(siteDomains []siteDomain) []string {
 	}
 
 	return domainNames
+}
+
+// 描述各站点及其域名（用于错误提示）。
+func describeSiteDomainLists(siteDomainLists []siteDomainList) string {
+	descriptions := make([]string, 0, len(siteDomainLists))
+	for _, siteDomainList := range siteDomainLists {
+		descriptions = append(descriptions, fmt.Sprintf("site '%d': [%s]",
+			siteDomainList.SiteId,
+			strings.Join(getSiteDomainNames(siteDomainList.Domains), ", "),
+		))
+	}
+
+	return strings.Join(descriptions, "; ")
+}
+
+// 格式化站点 ID 列表（用于错误提示）。
+func formatSiteIds(siteDomainLists []siteDomainList) string {
+	siteIds := make([]string, 0, len(siteDomainLists))
+	for _, siteDomainList := range siteDomainLists {
+		siteIds = append(siteIds, fmt.Sprintf("'%d'", siteDomainList.SiteId))
+	}
+
+	return "[" + strings.Join(siteIds, ", ") + "]"
+}
+
+// 校验并去重站点 ID 列表。
+func normalizeSiteIds(siteIds []int64) ([]int64, error) {
+	if len(siteIds) == 0 {
+		return nil, fmt.Errorf("no site id specified")
+	}
+
+	normalized := make([]int64, 0, len(siteIds))
+	seen := make(map[int64]bool, len(siteIds))
+	for _, siteId := range siteIds {
+		if siteId <= 0 {
+			return nil, fmt.Errorf("invalid site id: '%d', must be a positive integer", siteId)
+		}
+		if seen[siteId] {
+			continue
+		}
+		seen[siteId] = true
+
+		normalized = append(normalized, siteId)
+	}
+
+	return normalized, nil
+}
+
+// 解析站点 ID 列表配置项。
+// 兼容以下输入形态（扩展配置里的值可能是 JSON number，也可能是字符串）：
+//   - 单个整数，如 129（JSON number）；
+//   - 以分号、逗号、顿号或空白字符分隔的字符串，如 "129;130;131"、"129,130"、"129、130"；
+//   - 由上述元素组成的切片，如 []any{float64(129), "130;131"}；
+//   - 空字符串片段被忽略。
+//
+// 出参：
+//   - 站点 ID 列表（已去重、保持首次出现顺序）；
+//   - 错误（含非法片段或非正整数时）。
+func ParseSiteIds(v any) ([]int64, error) {
+	tokens, err := getSiteIdTokens(v)
+	if err != nil {
+		return nil, err
+	}
+
+	siteIds := make([]int64, 0, len(tokens))
+	seen := make(map[int64]bool, len(tokens))
+	for _, token := range tokens {
+		siteId, err := strconv.ParseInt(token, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid site id '%s': must be a positive integer", token)
+		} else if siteId <= 0 {
+			return nil, fmt.Errorf("invalid site id '%s': must be a positive integer", token)
+		}
+
+		if seen[siteId] {
+			continue
+		}
+		seen[siteId] = true
+
+		siteIds = append(siteIds, siteId)
+	}
+
+	return siteIds, nil
+}
+
+// 提取站点 ID 片段（每个片段应为一个整数）。
+func getSiteIdTokens(v any) ([]string, error) {
+	switch tv := v.(type) {
+	case nil:
+		return []string{}, nil
+
+	case string:
+		return strings.FieldsFunc(tv, isSiteIdSeparator), nil
+
+	case json.Number:
+		return []string{tv.String()}, nil
+
+	case float64:
+		return getSiteIdTokenFromFloat(tv)
+	case float32:
+		return getSiteIdTokenFromFloat(float64(tv))
+
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return []string{fmt.Sprintf("%d", tv)}, nil
+
+	case []int64:
+		tokens := make([]string, 0, len(tv))
+		for _, siteId := range tv {
+			tokens = append(tokens, strconv.FormatInt(siteId, 10))
+		}
+		return tokens, nil
+
+	case []string:
+		tokens := make([]string, 0, len(tv))
+		for _, s := range tv {
+			tokens = append(tokens, strings.FieldsFunc(s, isSiteIdSeparator)...)
+		}
+		return tokens, nil
+
+	case []any:
+		tokens := make([]string, 0, len(tv))
+		for _, item := range tv {
+			subTokens, err := getSiteIdTokens(item)
+			if err != nil {
+				return nil, err
+			}
+			tokens = append(tokens, subTokens...)
+		}
+		return tokens, nil
+
+	default:
+		return nil, fmt.Errorf("unsupported site id value type: %T", v)
+	}
+}
+
+// 浮点数片段转站点 ID 片段（小数直接报错）。
+func getSiteIdTokenFromFloat(v float64) ([]string, error) {
+	if v != math.Trunc(v) {
+		return nil, fmt.Errorf("invalid site id '%v': must be a positive integer", v)
+	}
+
+	return []string{strconv.FormatInt(int64(v), 10)}, nil
+}
+
+// 判断是否为站点 ID 分隔符（分号、逗号、顿号或空白字符）。
+func isSiteIdSeparator(r rune) bool {
+	return r == ';' || r == ',' || r == '、' || unicode.IsSpace(r)
 }
 
 // 提取证书覆盖的主机名列表（用于错误提示）。
