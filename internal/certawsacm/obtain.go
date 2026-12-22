@@ -30,6 +30,10 @@ const (
 	defaultPollInterval = 10 * time.Second
 	defaultPollTimeout  = 30 * time.Minute
 
+	// 等待 ACM 填充域名验证信息（DomainValidationOptions）的最长时间。
+	// 刚调用 RequestCertificate 后的第一次 DescribeCertificate 可能还拿不到验证信息。
+	defaultValidationInfoTimeout = 2 * time.Minute
+
 	// 查询公共 DNS 中验证记录的超时时间。
 	dnsLookupTimeout = 5 * time.Second
 
@@ -49,9 +53,6 @@ type ObtainCertificateRequest struct {
 	// 私钥来源，可取值 "auto"、"reuse"、"custom"（零值时默认值 "auto"）。
 	// AWS ACM 由服务端生成私钥，仅支持 "auto"。
 	KeySource string
-	// 上一次申请得到的 ACM 证书 ARN（若存在）。
-	// 本次签发成功后会尝试删除该旧证书，删除失败仅记录日志。
-	PreviousCertificateArn string
 	// 是否不包含 CommonName。
 	// 注意：AWS ACM 的 DomainName 为必填项，签发出的证书一定带有 CN=<DomainName>，
 	// 因此该选项在 aws-acm 模式下不生效，仅记录一条警告日志。
@@ -148,18 +149,6 @@ func (c *Client) ObtainCertificate(ctx context.Context, request *ObtainCertifica
 		return nil, err
 	}
 
-	// 尽力清理上一次申请得到的旧证书
-	if previousArn := strings.TrimSpace(request.PreviousCertificateArn); previousArn != "" &&
-		previousArn != certificateArn && strings.HasPrefix(previousArn, "arn:") {
-		if err := c.deleteCertificate(ctx, previousArn); err != nil {
-			c.logger.Warn("could not delete previous certificate",
-				slog.String("certificateArn", previousArn),
-				slog.Any("error", err))
-		} else {
-			c.logger.Info("previous certificate deleted", slog.String("certificateArn", previousArn))
-		}
-	}
-
 	return resp, nil
 }
 
@@ -176,9 +165,18 @@ func (c *Client) waitUntilIssued(ctx context.Context, certificateArn string) err
 	if interval <= 0 {
 		interval = defaultPollInterval
 	}
+	validationInfoTimeout := c.validationInfoTimeout
+	if validationInfoTimeout <= 0 {
+		validationInfoTimeout = defaultValidationInfoTimeout
+	}
 
 	deadline := time.Now().Add(timeout)
-	for isFirstDescribe := true; ; isFirstDescribe = false {
+	// 刚调用 RequestCertificate 后，ACM 需要几秒才会填充域名验证信息（DomainValidationOptions）。
+	// 在此之前不急于判断「需要手动添加记录」，最多等 validationInfoTimeout。
+	validationInfoDeadline := time.Now().Add(validationInfoTimeout)
+	handledValidation := false
+
+	for {
 		detail, err := c.describeCertificate(ctx, certificateArn)
 		if err != nil {
 			return err
@@ -205,19 +203,24 @@ func (c *Client) waitUntilIssued(ctx context.Context, certificateArn string) err
 			return err
 		}
 
-		// 首次检查：仍有域名等待验证时，返回需要用户手动添加的 DNS 记录
-		if isFirstDescribe {
+		// 只做一次「是否已有验证记录、是否需要用户手动添加」的判断
+		if !handledValidation {
 			if len(detail.DomainValidationOptions) == 0 {
-				return fmt.Errorf("no domain validation options returned by aws acm yet, please re-run this node later")
-			}
-			if len(pendingRecords) > 0 {
-				// 用户可能已经添加了验证记录，但 ACM 需要几分钟才会把域名标记为已验证，
-				// 因此先查询公共 DNS 确认记录是否已存在，避免误报「请添加 CNAME」
-				if !c.areValidationRecordsPublished(ctx, pendingRecords) {
-					return newManualValidationError(pendingRecords)
+				// ACM 可能还没填充验证信息，继续等（直到 validationInfoDeadline）
+				if time.Now().After(validationInfoDeadline) {
+					return fmt.Errorf("no domain validation options returned by aws acm yet, please re-run this node later")
 				}
+			} else {
+				handledValidation = true
+				if len(pendingRecords) > 0 {
+					// 用户可能已经添加了验证记录，但 ACM 需要几分钟才会把域名标记为已验证，
+					// 因此先查询公共 DNS 确认记录是否已存在，避免误报「请添加 CNAME」
+					if !c.areValidationRecordsPublished(ctx, pendingRecords) {
+						return newManualValidationError(pendingRecords)
+					}
 
-				c.logger.Info("dns validation records are already published, waiting for aws acm to validate the domain")
+					c.logger.Info("dns validation records are already published, waiting for aws acm to validate the domain")
+				}
 			}
 		}
 
@@ -322,23 +325,12 @@ func (c *Client) exportCertificate(ctx context.Context, certificateArn string) (
 		PrivateKey:        privkeyPEM,
 		// ACM 没有账户概念
 		ACMEAccountUrl: "",
-		// 注意：借用该字段保存 ACM 证书的 ARN，便于后续关联（如证书续期、部署或吊销）
-		ACMECertificateUrl: certificateArn,
+		// 注意：数据库里 acmeCertUrl 字段是 URL 类型（PocketBase 会校验），无法存放 ACM 证书的 ARN（arn:...），
+		// 因此这里留空，ARN 不落库
+		ACMECertificateUrl: "",
 		// ACM 不支持 ARI
 		ARIReplaced: false,
 	}, nil
-}
-
-// 删除指定的 ACM 证书。
-func (c *Client) deleteCertificate(ctx context.Context, certificateArn string) error {
-	_, err := c.sdkClient.DeleteCertificate(ctx, &acm.DeleteCertificateInput{
-		CertificateArn: aws.String(certificateArn),
-	})
-	if err != nil {
-		return fmt.Errorf("failed to delete certificate: %w", err)
-	}
-
-	return nil
 }
 
 // 查询公共 DNS 中指定名称的 CNAME 记录，返回其指向的目标。

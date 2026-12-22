@@ -566,11 +566,6 @@ func (ne *bizApplyNodeExecutor) execObtainCertificateByAWSCertificateManager(exe
 		// AWS ACM 无法关闭 CommonName，该选项在 aws-acm 模式下会被忽略
 		DisableCommonName: nodeCfg.DisableCommonName,
 	}
-	// 上一次申请的 ACM 证书 ARN 保存在 ACMECertificateUrl 字段中，签发成功后会尝试清理
-	if lastCertificate != nil {
-		request.PreviousCertificateArn = lastCertificate.ACMECertificateUrl
-	}
-
 	obtainResp, err := acmClient.ObtainCertificate(execCtx.Context(), request)
 	if err != nil {
 		ne.logger.Warn("could not obtain certificate")

@@ -27,7 +27,6 @@ type acmAPI interface {
 	RequestCertificate(ctx context.Context, params *acm.RequestCertificateInput, optFns ...func(*acm.Options)) (*acm.RequestCertificateOutput, error)
 	DescribeCertificate(ctx context.Context, params *acm.DescribeCertificateInput, optFns ...func(*acm.Options)) (*acm.DescribeCertificateOutput, error)
 	ExportCertificate(ctx context.Context, params *acm.ExportCertificateInput, optFns ...func(*acm.Options)) (*acm.ExportCertificateOutput, error)
-	DeleteCertificate(ctx context.Context, params *acm.DeleteCertificateInput, optFns ...func(*acm.Options)) (*acm.DeleteCertificateOutput, error)
 }
 
 type Options struct {
@@ -54,6 +53,9 @@ type Client struct {
 	// 证书签发状态轮询参数。
 	pollInterval time.Duration
 	pollTimeout  time.Duration
+
+	// 等待 ACM 填充域名验证信息（DomainValidationOptions）的最长时间。
+	validationInfoTimeout time.Duration
 }
 
 func NewClient(options *Options) (*Client, error) {
@@ -83,11 +85,12 @@ func NewClient(options *Options) (*Client, error) {
 	}
 
 	return &Client{
-		logger:       logger,
-		sdkClient:    sdkClient,
-		lookupCNAME:  lookupCNAMEByDefault,
-		pollInterval: defaultPollInterval,
-		pollTimeout:  defaultPollTimeout,
+		logger:                logger,
+		sdkClient:             sdkClient,
+		lookupCNAME:           lookupCNAMEByDefault,
+		pollInterval:          defaultPollInterval,
+		pollTimeout:           defaultPollTimeout,
+		validationInfoTimeout: defaultValidationInfoTimeout,
 	}, nil
 }
 

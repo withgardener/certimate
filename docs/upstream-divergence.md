@@ -32,17 +32,18 @@
   查询函数挂在 `Client.lookupCNAME`（函数类型，可在单测中注入替身）。
 - `RequestCertificate` 携带 `IdempotencyToken`（域名列表 + 密钥算法的 SHA-256 前 32 位十六进制），
   一小时内反复重跑不会在 ACM 中堆出多条 `PENDING_VALIDATION` 的证书请求；
-  同域名、同算法的续签若恰好落在同一小时内，ACM 会返回同一张证书（`previousArn == certificateArn`
-  时跳过旧证书清理）。
+  同域名、同算法的续签若恰好落在同一小时内，ACM 会返回同一张证书。
 - 不支持的能力（给出明确报错）：`RSA3072`/`RSA4096`/`EC521` 等 ACM 不支持新签发的密钥算法、
   IP 证书、`keySource` 为 `reuse`/`custom`（ACM 由服务端生成私钥）、缺少 `region`。
 - `DisableCommonName` 在 `aws-acm` 模式下被忽略（ACM 的 `DomainName` 必填，签出的证书必定带
   `CN=<DomainName>`），只记一条 warn 日志，不报错。
 - 响应映射：`CAProvider="aws-acm"`；`FullChainCertificate` = 证书 + 证书链；
-  `IssuerCertificate` = 证书链；`ACMEAccountUrl=""`；`ACMECertificateUrl` 借用保存 ACM 证书 ARN
-  （不新增数据库字段、不改 schema）；`ARIReplaced=false`。
-- 续签时若上一次的 `ACMECertificateUrl` 是 ARN 且与本次不同，会 best-effort 调用
-  `DeleteCertificate` 清理旧证书，失败只记 warn。
+  `IssuerCertificate` = 证书链；`ACMEAccountUrl=""`、`ACMECertificateUrl=""`（证书集合的
+  `acmeCertUrl` 字段是 PocketBase 的 `url` 类型，存 ACM ARN 会被校验拒绝；ARN 不落库、不改 schema）；
+  `ARIReplaced=false`。因此不自动清理旧的 ACM 证书，旧证书留在 ACM 账号里（每区域配额 2500 张，可手动删）。
+- 刚调用 `RequestCertificate` 后 ACM 需要几秒才填充 `DomainValidationOptions`，期间的
+  `DescribeCertificate` 可能为空：此时不立刻报错，继续轮询最多 `defaultValidationInfoTimeout`（2 分钟）
+  （`Client.validationInfoTimeout`，单测可注入小值），超时仍为空才返回「no domain validation options」错误。
 
 ## 2. UI 接入（`ui/`）
 

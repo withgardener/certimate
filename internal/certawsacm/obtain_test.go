@@ -25,8 +25,7 @@ import (
 )
 
 const (
-	testCertificateArn         = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
-	testPreviousCertificateArn = "arn:aws:acm:us-east-1:123456789012:certificate/11111111-1111-1111-1111-111111111111"
+	testCertificateArn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
 )
 
 // 仅用于测试的假 AWS ACM 服务端点。
@@ -44,6 +43,8 @@ type fakeACMServer struct {
 	validationStatus string
 	// 是否不返回 DomainValidationOptions
 	omitDomainValidationOptions bool
+	// 前 N 次 DescribeCertificate 不返回 DomainValidationOptions（模拟 ACM 尚未填充验证信息）
+	omitValidationOptionsBeforeDescribe int
 	// ExportCertificate 返回的证书与证书链
 	certificatePEM      string
 	certificateChainPEM string
@@ -115,7 +116,7 @@ func newFakeACMServer(t *testing.T) *fakeACMServer {
 			if failStatus != "" {
 				detail["FailureReason"] = "CAA_ERROR"
 			}
-			if !f.omitDomainValidationOptions {
+			if !f.omitDomainValidationOptions && count > f.omitValidationOptionsBeforeDescribe {
 				detail["DomainValidationOptions"] = []map[string]any{
 					{
 						"DomainName":       "example.com",
@@ -337,8 +338,8 @@ func TestObtainCertificateWithValidatedDomain(t *testing.T) {
 	if resp.ACMEAccountUrl != "" {
 		t.Fatalf("expected empty acme account url, got '%s'", resp.ACMEAccountUrl)
 	}
-	if resp.ACMECertificateUrl != testCertificateArn {
-		t.Fatalf("expected certificate arn '%s', got '%s'", testCertificateArn, resp.ACMECertificateUrl)
+	if resp.ACMECertificateUrl != "" {
+		t.Fatalf("expected empty acme certificate url, got '%s'", resp.ACMECertificateUrl)
 	}
 	if resp.IssuerCertificate != acmServer.certificateChainPEM {
 		t.Fatal("expected issuer certificate to be the certificate chain")
@@ -470,7 +471,9 @@ func TestObtainCertificateWithPendingValidation(t *testing.T) {
 func TestObtainCertificateWithoutValidationOptions(t *testing.T) {
 	acmServer := newFakeACMServer(t)
 	acmServer.omitDomainValidationOptions = true
+	acmServer.issuedAfterNthDescribe = 1 << 30 // 不会签发完成
 	client := newTestClient(t, acmServer)
+	client.validationInfoTimeout = 20 * time.Millisecond
 
 	_, err := client.ObtainCertificate(context.Background(), &ObtainCertificateRequest{
 		DomainOrIPs:  []string{"example.com"},
@@ -500,26 +503,6 @@ func TestObtainCertificateWithDisableCommonName(t *testing.T) {
 
 	if got := acmServer.requestInput["DomainName"]; got != "*.example.com" {
 		t.Fatalf("expected DomainName '*.example.com', got '%v'", got)
-	}
-}
-
-func TestObtainCertificateDeletesPreviousCertificate(t *testing.T) {
-	acmServer := newFakeACMServer(t)
-	acmServer.validationStatus = "SUCCESS"
-	client := newTestClient(t, acmServer)
-
-	if _, err := client.ObtainCertificate(context.Background(), &ObtainCertificateRequest{
-		DomainOrIPs:            []string{"example.com"},
-		KeyAlgorithm:           domain.CertificateKeyAlgorithmTypeRSA2048,
-		PreviousCertificateArn: testPreviousCertificateArn,
-	}); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	acmServer.mu.Lock()
-	defer acmServer.mu.Unlock()
-	if len(acmServer.deletedCertificates) != 1 || acmServer.deletedCertificates[0] != testPreviousCertificateArn {
-		t.Fatalf("expected previous certificate '%s' to be deleted, got %v", testPreviousCertificateArn, acmServer.deletedCertificates)
 	}
 }
 
@@ -726,7 +709,7 @@ func TestNewClientWithDefaultPollParameters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if client.pollInterval != defaultPollInterval || client.pollTimeout != defaultPollTimeout {
+	if client.pollInterval != defaultPollInterval || client.pollTimeout != defaultPollTimeout || client.validationInfoTimeout != defaultValidationInfoTimeout {
 		t.Fatal("expected default poll parameters")
 	}
 }
@@ -800,8 +783,8 @@ func TestObtainCertificateWithPublishedValidationRecords(t *testing.T) {
 	if lookupCalls != 1 {
 		t.Fatalf("expected exactly 1 dns lookup, got %d", lookupCalls)
 	}
-	if resp.ACMECertificateUrl != testCertificateArn {
-		t.Fatalf("expected certificate arn '%s', got '%s'", testCertificateArn, resp.ACMECertificateUrl)
+	if resp.ACMECertificateUrl != "" {
+		t.Fatalf("expected empty acme certificate url, got '%s'", resp.ACMECertificateUrl)
 	}
 	if acmServer.exportCount != 1 {
 		t.Fatalf("expected 1 export call, got %d", acmServer.exportCount)
@@ -895,5 +878,27 @@ func TestNewIdempotencyToken(t *testing.T) {
 		if token == other {
 			t.Fatalf("expected different token, got '%s'", other)
 		}
+	}
+}
+
+func TestObtainCertificateWithDelayedValidationOptions(t *testing.T) {
+	acmServer := newFakeACMServer(t)
+	acmServer.issuedAfterNthDescribe = 3
+	acmServer.omitValidationOptionsBeforeDescribe = 1
+	acmServer.validationStatus = "SUCCESS"
+	client := newTestClient(t, acmServer)
+
+	resp, err := client.ObtainCertificate(context.Background(), &ObtainCertificateRequest{
+		DomainOrIPs:  []string{"example.com"},
+		KeyAlgorithm: domain.CertificateKeyAlgorithmTypeRSA2048,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("expected response")
+	}
+	if acmServer.describeCount < 3 {
+		t.Fatalf("expected polling to continue after empty validation options, got %d describe call(s)", acmServer.describeCount)
 	}
 }
