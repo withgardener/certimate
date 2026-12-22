@@ -61,6 +61,7 @@
 - aws-acm 模式下质询相关字段是**卸载**而不是仅隐藏：`Form` 为 `preserve={false}`，卸载后 `validateFields()`
   不会因 `challengeType`/`provider` 必填而卡住提交，节点配置里也不再残留 ACME 质询字段。
 - 其余 CA 提供商（ACME 系）的表单字段、顺序与校验均未改动，`caProviderConfig` 在它们下面仍为空。
+- 表单 zod schema（`getSchema`）里的 `challengeType`、`provider` 改为条件必填：`caProvider === "aws-acm"` 时允许缺省（否则节点级校验 `safeParse` 会误报「流程编排未就绪」），ACME 系仍按原规则必填（在 `superRefine` 里补校验）。
 
 ## 3. 合并上游时的核对清单
 

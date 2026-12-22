@@ -76,8 +76,8 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
   const { accesses } = useAccessesStore(useZustandShallowSelector("accesses"));
   const accessOptionFilter = (_: string, option: AccessModel) => {
     if (option.reserve) return false;
-    if (fieldChallengeType === CHALLENGE_TYPE_DNS01) return acmeDns01ProvidersMap.get(fieldProvider)?.provider === option.provider;
-    if (fieldChallengeType === CHALLENGE_TYPE_HTTP01) return acmeHttp01ProvidersMap.get(fieldProvider)?.provider === option.provider;
+    if (fieldChallengeType === CHALLENGE_TYPE_DNS01) return acmeDns01ProvidersMap.get(fieldProvider!)?.provider === option.provider;
+    if (fieldChallengeType === CHALLENGE_TYPE_HTTP01) return acmeHttp01ProvidersMap.get(fieldProvider!)?.provider === option.provider;
     return false;
   };
   const accessOptionFilterForCA = (_: string, option: AccessModel) => {
@@ -109,7 +109,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
   // 当 CA 提供商为 AWS Certificate Manager 时，不走 ACME 协议，隐藏 ACME 专有配置项
   const isCAProviderAWSCertificateManager = fieldCAProvider === CA_PROVIDERS.AWS_ACM;
 
-  const renderNestedFieldProviderComponent = BizApplyNodeConfigFieldsProvider.useComponent(fieldChallengeType, fieldProvider, {});
+  const renderNestedFieldProviderComponent = BizApplyNodeConfigFieldsProvider.useComponent(fieldChallengeType!, fieldProvider!, {});
 
   const resetFieldIfInvalid = (field: keyof FormSchema) => {
     const fieldSchema = formSchema.pick({ [field]: true } as Record<keyof FormSchema, true>);
@@ -1113,8 +1113,9 @@ const getSchema = ({ i18n = getI18n() }: { i18n?: ReturnType<typeof getI18n> }) 
           return v.split(MULTIPLE_INPUT_SEPARATOR).every((e) => isIPv4(e) || isIPv6(e));
         }, t("common.errmsg.ip_invalid")),
       contactEmail: z.email(),
-      challengeType: z.enum([CHALLENGE_TYPE_DNS01, CHALLENGE_TYPE_HTTP01]),
-      provider: z.string().nonempty(),
+      // 当 CA 提供商为 AWS Certificate Manager 时不走 ACME 协议，无需配置质询方式与质询提供商
+      challengeType: z.enum([CHALLENGE_TYPE_DNS01, CHALLENGE_TYPE_HTTP01]).nullish(),
+      provider: z.string().nullish(),
       providerAccessId: z.string().nullish(),
       providerConfig: z.any().nullish(),
       caProvider: z.string().nullish(),
@@ -1146,6 +1147,29 @@ const getSchema = ({ i18n = getI18n() }: { i18n?: ReturnType<typeof getI18n> }) 
       skipBeforeExpiryDays: z.coerce.number().int().positive(),
     })
     .superRefine((values, ctx) => {
+      // ACME 系 CA 提供商仍要求配置质询方式与质询提供商；aws-acm 模式无需配置
+      if (values.caProvider !== CA_PROVIDERS.AWS_ACM) {
+        const scChallengeType = z.enum([CHALLENGE_TYPE_DNS01, CHALLENGE_TYPE_HTTP01]);
+        const spChallengeType = scChallengeType.safeParse(values.challengeType);
+        if (!spChallengeType.success) {
+          ctx.addIssue({
+            code: "custom",
+            message: z.treeifyError(spChallengeType.error).errors.join(),
+            path: ["challengeType"],
+          });
+        }
+
+        const scProvider = z.string().nonempty();
+        const spProvider = scProvider.safeParse(values.provider);
+        if (!spProvider.success) {
+          ctx.addIssue({
+            code: "custom",
+            message: z.treeifyError(spProvider.error).errors.join(),
+            path: ["provider"],
+          });
+        }
+      }
+
       if (values.identifier) {
         switch (values.identifier) {
           case IDENTIFIER_DOMAIN:
