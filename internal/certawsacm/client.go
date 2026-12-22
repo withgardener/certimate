@@ -48,6 +48,9 @@ type Client struct {
 	logger    *slog.Logger
 	sdkClient acmAPI
 
+	// 查询公共 DNS 中验证记录的函数，默认使用系统解析器，可在单元测试中替换。
+	lookupCNAME cnameLookupFunc
+
 	// 证书签发状态轮询参数。
 	pollInterval time.Duration
 	pollTimeout  time.Duration
@@ -82,6 +85,7 @@ func NewClient(options *Options) (*Client, error) {
 	return &Client{
 		logger:       logger,
 		sdkClient:    sdkClient,
+		lookupCNAME:  lookupCNAMEByDefault,
 		pollInterval: defaultPollInterval,
 		pollTimeout:  defaultPollTimeout,
 	}, nil

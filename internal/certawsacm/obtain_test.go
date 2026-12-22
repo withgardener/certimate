@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/acm/types"
 	"github.com/youmark/pkcs8"
 
 	"github.com/certimate-go/certimate/internal/domain"
@@ -213,6 +215,10 @@ func newTestClient(t *testing.T, acmServer *fakeACMServer) *Client {
 	}
 
 	client.SetPollInterval(time.Millisecond)
+	// 默认不访问真实 DNS：视为验证记录尚未发布
+	client.lookupCNAME = func(ctx context.Context, fqdn string) (string, error) {
+		return "", fmt.Errorf("no such host: %s", fqdn)
+	}
 	return client
 }
 
@@ -375,6 +381,9 @@ func TestObtainCertificateWithValidatedDomain(t *testing.T) {
 	}
 	if got := acmServer.requestInput["KeyAlgorithm"]; got != "RSA_2048" {
 		t.Fatalf("expected KeyAlgorithm 'RSA_2048', got '%v'", got)
+	}
+	if token, _ := acmServer.requestInput["IdempotencyToken"].(string); len(token) != idempotencyTokenLength {
+		t.Fatalf("expected IdempotencyToken of length %d, got '%s'", idempotencyTokenLength, token)
 	}
 	options, _ := acmServer.requestInput["Options"].(map[string]any)
 	if options["Export"] != "ENABLED" {
@@ -760,5 +769,128 @@ func TestGuessZoneNameAndEnsureTrailingDot(t *testing.T) {
 	}
 	if got := ensureTrailingDot("_x.example.com."); got != "_x.example.com." {
 		t.Fatalf("ensureTrailingDot('_x.example.com.') = '%s'", got)
+	}
+}
+
+func TestObtainCertificateWithPublishedValidationRecords(t *testing.T) {
+	acmServer := newFakeACMServer(t)
+	client := newTestClient(t, acmServer)
+
+	// 用户已添加验证记录，只是 ACM 还没把域名标记为已验证
+	lookupCalls := 0
+	client.lookupCNAME = func(ctx context.Context, fqdn string) (string, error) {
+		lookupCalls++
+		if fqdn != "_0123456789abcdef.example.com" {
+			return "", fmt.Errorf("unexpected lookup: %s", fqdn)
+		}
+		return "_abcdef0123456789.acm-validations.aws.", nil
+	}
+
+	resp, err := client.ObtainCertificate(context.Background(), &ObtainCertificateRequest{
+		DomainOrIPs:  []string{"example.com"},
+		KeyAlgorithm: domain.CertificateKeyAlgorithmTypeRSA2048,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if lookupCalls != 1 {
+		t.Fatalf("expected exactly 1 dns lookup, got %d", lookupCalls)
+	}
+	if resp.ACMECertificateUrl != testCertificateArn {
+		t.Fatalf("expected certificate arn '%s', got '%s'", testCertificateArn, resp.ACMECertificateUrl)
+	}
+	if acmServer.exportCount != 1 {
+		t.Fatalf("expected 1 export call, got %d", acmServer.exportCount)
+	}
+	if acmServer.describeCount < 2 {
+		t.Fatalf("expected polling until issued, got %d describe call(s)", acmServer.describeCount)
+	}
+}
+
+func TestObtainCertificateWithMismatchedValidationRecord(t *testing.T) {
+	testcases := []struct {
+		name   string
+		target string
+	}{
+		{name: "different target", target: "_somethingelse.acm-validations.aws."},
+		{name: "empty target", target: ""},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			acmServer := newFakeACMServer(t)
+			client := newTestClient(t, acmServer)
+			client.lookupCNAME = func(ctx context.Context, fqdn string) (string, error) {
+				return tc.target, nil
+			}
+
+			_, err := client.ObtainCertificate(context.Background(), &ObtainCertificateRequest{
+				DomainOrIPs:  []string{"example.com"},
+				KeyAlgorithm: domain.CertificateKeyAlgorithmTypeRSA2048,
+			})
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), "_0123456789abcdef.example.com. CNAME _abcdef0123456789.acm-validations.aws.") {
+				t.Fatalf("expected error to contain the pending cname record, got:\n%s", err.Error())
+			}
+			if acmServer.exportCount != 0 {
+				t.Fatalf("expected no export call, got %d", acmServer.exportCount)
+			}
+		})
+	}
+}
+
+func TestObtainCertificateWithPublishedValidationRecordsTimeout(t *testing.T) {
+	acmServer := newFakeACMServer(t)
+	acmServer.issuedAfterNthDescribe = 1 << 30 // 永远不会签发完成
+	client := newTestClient(t, acmServer)
+	client.lookupCNAME = func(ctx context.Context, fqdn string) (string, error) {
+		return "_abcdef0123456789.acm-validations.aws.", nil
+	}
+	client.pollTimeout = 20 * time.Millisecond
+	client.pollInterval = 5 * time.Millisecond
+
+	_, err := client.ObtainCertificate(context.Background(), &ObtainCertificateRequest{
+		DomainOrIPs:  []string{"example.com"},
+		KeyAlgorithm: domain.CertificateKeyAlgorithmTypeRSA2048,
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("expected timeout error, got '%v'", err)
+	}
+}
+
+func TestNewIdempotencyToken(t *testing.T) {
+	token := newIdempotencyToken([]string{"example.com", "www.example.com"}, types.KeyAlgorithmRsa2048)
+
+	if len(token) != idempotencyTokenLength {
+		t.Fatalf("expected token length %d, got %d", idempotencyTokenLength, len(token))
+	}
+	for _, c := range token {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			t.Fatalf("expected token to only contain \\w characters, got '%c'", c)
+		}
+	}
+
+	// 相同输入必须得到相同令牌（幂等）
+	again := newIdempotencyToken([]string{"Example.com.", "www.example.com"}, types.KeyAlgorithmRsa2048)
+	if token != again {
+		t.Fatalf("expected token to be stable, got '%s' and '%s'", token, again)
+	}
+
+	// 域名顺序、域名集合或密钥算法变化时应得到不同令牌
+	for _, other := range []string{
+		newIdempotencyToken([]string{"www.example.com", "example.com"}, types.KeyAlgorithmRsa2048),
+		newIdempotencyToken([]string{"example.com"}, types.KeyAlgorithmRsa2048),
+		newIdempotencyToken([]string{"example.com", "www.example.com"}, types.KeyAlgorithmEcPrime256v1),
+		newIdempotencyToken([]string{"example.com", "www.example.com", "a.example.com"}, types.KeyAlgorithmRsa2048),
+	} {
+		if token == other {
+			t.Fatalf("expected different token, got '%s'", other)
+		}
 	}
 }

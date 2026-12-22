@@ -3,6 +3,8 @@ package certawsacm
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"log/slog"
@@ -27,6 +29,12 @@ const (
 	// 证书签发状态的轮询间隔与超时时间。
 	defaultPollInterval = 10 * time.Second
 	defaultPollTimeout  = 30 * time.Minute
+
+	// 查询公共 DNS 中验证记录的超时时间。
+	dnsLookupTimeout = 5 * time.Second
+
+	// 幂等令牌长度。AWS ACM 要求 1-32 个 \w 字符。
+	idempotencyTokenLength = 32
 
 	// 导出私钥时使用的随机口令长度。AWS ACM 要求口令为 ASCII 字符，且不能包含 # $ %。
 	exportPassphraseLength = 32
@@ -104,6 +112,8 @@ func (c *Client) ObtainCertificate(ctx context.Context, request *ObtainCertifica
 	reqIn := &acm.RequestCertificateInput{
 		DomainName:   aws.String(domains[0]),
 		KeyAlgorithm: keyAlgorithm,
+		// 幂等令牌由域名列表与密钥算法生成，保证一小时内反复重跑时不会在 ACM 中生成重复的证书请求
+		IdempotencyToken: aws.String(newIdempotencyToken(domains, keyAlgorithm)),
 		Options: &types.CertificateOptions{
 			Export:           types.CertificateExportEnabled,
 			ValidationMethod: types.ValidationMethodDns,
@@ -198,7 +208,13 @@ func (c *Client) waitUntilIssued(ctx context.Context, certificateArn string) err
 				return fmt.Errorf("no domain validation options returned by aws acm yet, please re-run this node later")
 			}
 			if len(pendingRecords) > 0 {
-				return newManualValidationError(pendingRecords)
+				// 用户可能已经添加了验证记录，但 ACM 需要几分钟才会把域名标记为已验证，
+				// 因此先查询公共 DNS 确认记录是否已存在，避免误报「请添加 CNAME」
+				if !c.areValidationRecordsPublished(ctx, pendingRecords) {
+					return newManualValidationError(pendingRecords)
+				}
+
+				c.logger.Info("dns validation records are already published, waiting for aws acm to validate the domain")
 			}
 		}
 
@@ -320,6 +336,64 @@ func (c *Client) deleteCertificate(ctx context.Context, certificateArn string) e
 	}
 
 	return nil
+}
+
+// 查询公共 DNS 中指定名称的 CNAME 记录，返回其指向的目标。
+// 抽成函数类型以便在单元测试中注入替身。
+type cnameLookupFunc func(ctx context.Context, fqdn string) (string, error)
+
+var lookupCNAMEByDefault cnameLookupFunc = func(ctx context.Context, fqdn string) (string, error) {
+	return net.DefaultResolver.LookupCNAME(ctx, fqdn)
+}
+
+// 检查所有待验证的 CNAME 记录是否已发布到公共 DNS。
+// 全部记录都能解析到预期目标时返回 true，否则返回 false。
+func (c *Client) areValidationRecordsPublished(ctx context.Context, records []cnameRecord) bool {
+	if len(records) == 0 {
+		return false
+	}
+
+	lookupCNAME := c.lookupCNAME
+	if lookupCNAME == nil {
+		lookupCNAME = lookupCNAMEByDefault
+	}
+
+	for _, record := range records {
+		name := normalizeFQDN(record.Name)
+
+		lookupCtx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
+		target, err := lookupCNAME(lookupCtx, name)
+		cancel()
+		if err != nil {
+			c.logger.Info("dns validation record is not published yet",
+				slog.String("name", record.Name),
+				slog.Any("error", err))
+			return false
+		}
+
+		if !strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(target), "."), normalizeFQDN(record.Value)) {
+			c.logger.Info("dns validation record is not published yet",
+				slog.String("name", record.Name),
+				slog.String("want", record.Value),
+				slog.String("got", target))
+			return false
+		}
+	}
+
+	return true
+}
+
+// 生成幂等令牌（32 个十六进制字符）。
+// 相同域名列表与密钥算法总是得到相同令牌，AWS ACM 在一小时内会将其视为同一次请求。
+func newIdempotencyToken(domains []string, keyAlgorithm types.KeyAlgorithm) string {
+	hasher := sha256.New()
+	for _, domain := range domains {
+		hasher.Write([]byte(normalizeFQDN(domain)))
+		hasher.Write([]byte{0})
+	}
+	hasher.Write([]byte(keyAlgorithm))
+
+	return hex.EncodeToString(hasher.Sum(nil))[:idempotencyTokenLength]
 }
 
 // 待添加的 DNS 验证记录。
