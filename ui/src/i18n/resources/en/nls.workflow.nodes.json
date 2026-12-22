@@ -201,6 +201,18 @@
         "placeholder": "Please select an credential of the certificate authority",
         "button": "Create"
       },
+      "ca_provider_aws_acm_region": {
+        "label": "AWS Region",
+        "placeholder": "Please enter AWS ACM region (e.g. us-east-1)",
+        "help": "The certificate will be requested and issued by AWS Certificate Manager in this region.",
+        "tooltip": "For more information, see <a href=\"https://docs.aws.amazon.com/en_us/general/latest/gr/rande.html#regional-endpoints\" target=\"_blank\">https://docs.aws.amazon.com/en_us/general/latest/gr/rande.html#regional-endpoints</a>"
+      },
+      "ca_provider_aws_acm_validation": {
+        "tips": "AWS Certificate Manager validates domains via DNS. The first run returns the CNAME records to add manually; add them to your DNS and run again to finish issuing."
+      },
+      "ca_provider_aws_acm_key_source": {
+        "help": "AWS Certificate Manager generates the private key on the server side, so only auto-generated keys are supported."
+      },
       "validity_lifetime": {
         "label": "Validity lifetime (Optional)",
         "placeholder": "Please enter certificate's validity lifetime",

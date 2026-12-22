@@ -200,6 +200,18 @@
         "placeholder": "请选择证书颁发机构授权",
         "button": "新建"
       },
+      "ca_provider_aws_acm_region": {
+        "label": "AWS 区域",
+        "placeholder": "请输入 AWS ACM 服务区域（例如：us-east-1）",
+        "help": "证书将在该区域的 AWS Certificate Manager 中申请与签发。",
+        "tooltip": "这是什么？请参阅 <a href=\"https://docs.aws.amazon.com/zh_cn/general/latest/gr/rande.html#regional-endpoints\" target=\"_blank\">https://docs.aws.amazon.com/zh_cn/general/latest/gr/rande.html#regional-endpoints</a>"
+      },
+      "ca_provider_aws_acm_validation": {
+        "tips": "AWS Certificate Manager 使用 DNS 验证。首次申请时会返回需要手动添加的 CNAME 记录，添加后重新运行即可完成签发。"
+      },
+      "ca_provider_aws_acm_key_source": {
+        "help": "AWS Certificate Manager 由服务端生成私钥，仅支持自动生成。"
+      },
       "validity_lifetime": {
         "label": "有效期（可选）",
         "placeholder": "请输入证书的有效期",

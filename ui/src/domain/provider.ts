@@ -185,7 +185,7 @@ export const accessProvidersMap: Map<AccessProvider["type"] | string, AccessProv
       [ACCESS_PROVIDERS.TENCENTCLOUD, "provider.tencentcloud", "/imgs/providers/tencentcloud.svg", [ACCESS_USAGES.DNS, ACCESS_USAGES.HOSTING]],
       [ACCESS_PROVIDERS.HUAWEICLOUD, "provider.huaweicloud", "/imgs/providers/huaweicloud.svg", [ACCESS_USAGES.DNS, ACCESS_USAGES.HOSTING]],
       [ACCESS_PROVIDERS.VOLCENGINE, "provider.volcengine", "/imgs/providers/volcengine.svg", [ACCESS_USAGES.DNS, ACCESS_USAGES.HOSTING]],
-      [ACCESS_PROVIDERS.AWS, "provider.aws", "/imgs/providers/aws.svg", [ACCESS_USAGES.DNS, ACCESS_USAGES.HOSTING]],
+      [ACCESS_PROVIDERS.AWS, "provider.aws", "/imgs/providers/aws.svg", [ACCESS_USAGES.DNS, ACCESS_USAGES.HOSTING, ACCESS_USAGES.CA]],
       [ACCESS_PROVIDERS.AZURE, "provider.azure", "/imgs/providers/azure.svg", [ACCESS_USAGES.DNS, ACCESS_USAGES.HOSTING]],
       [ACCESS_PROVIDERS.GOOGLECLOUD, "provider.googlecloud", "/imgs/providers/google.svg", [ACCESS_USAGES.DNS, ACCESS_USAGES.HOSTING]],
       [ACCESS_PROVIDERS.ORACLECLOUD, "provider.oraclecloud", "/imgs/providers/oraclecloud.svg", [ACCESS_USAGES.DNS, ACCESS_USAGES.HOSTING]],
@@ -333,6 +333,7 @@ export const CA_PROVIDERS = Object.freeze(
   {
     ACMECA: `${ACCESS_PROVIDERS.ACMECA}`,
     ACTALISSSL: `${ACCESS_PROVIDERS.ACTALISSSL}`,
+    AWS_ACM: `${ACCESS_PROVIDERS.AWS}-acm`,
     DIGICERT: `${ACCESS_PROVIDERS.DIGICERT}`,
     GLOBALSIGNATLAS: `${ACCESS_PROVIDERS.GLOBALSIGNATLAS}`,
     GOOGLETRUSTSERVICES: `${ACCESS_PROVIDERS.GOOGLETRUSTSERVICES}`,
@@ -370,6 +371,7 @@ export const caProvidersMap: Map<CAProvider["type"] | string, CAProvider> = new 
       [CA_PROVIDERS.ZEROSSL, "zerossl.com", undefined, "accessOptional"],
       [CA_PROVIDERS.LITESSL, "litessl.com"],
       [CA_PROVIDERS.ACMECA, "ACME v2 (RFC 8555)"],
+      [CA_PROVIDERS.AWS_ACM, "aws.amazon.com"],
     ] satisfies Array<[CAProviderType, string, ("builtin" | undefined)?, ("accessOptional" | undefined)?]>
   ).map(([type, description, builtin, accessOptional]) => [
     type,

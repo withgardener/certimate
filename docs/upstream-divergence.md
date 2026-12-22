@@ -44,7 +44,25 @@
 - 续签时若上一次的 `ACMECertificateUrl` 是 ARN 且与本次不同，会 best-effort 调用
   `DeleteCertificate` 清理旧证书，失败只记 warn。
 
-## 2. 合并上游时的核对清单
+## 2. UI 接入（`ui/`）
+
+| 文件 | 改动 |
+| --- | --- |
+| `ui/src/domain/provider.ts` | `accessProvidersMap` 的 AWS 项追加 `ACCESS_USAGES.CA`；`CA_PROVIDERS` 新增 `AWS_ACM`（按 ASCII 顺序插在 `ACTALISSSL` 之后）；`caProvidersMap` 末尾追加 `[CA_PROVIDERS.AWS_ACM, "aws.amazon.com"]` |
+| `ui/src/components/workflow/designer/forms/BizApplyNodeConfigFieldsCAProviderAWSCertificateManager.tsx` | **新增组件**：CA 额外配置（`caProviderConfig`）里的 `region` 输入（`AutoComplete`，给出常用区域建议、允许手输，必填） |
+| `ui/src/components/workflow/designer/forms/BizApplyNodeConfigForm.tsx` | 新增 `isCAProviderAWSCertificateManager`（`fieldCAProvider === CA_PROVIDERS.AWS_ACM`）；挂载上面的 `region` 字段；aws-acm 模式下用 `Show` 卸载质询相关字段（`challengeType`/`provider`/`providerAccessId`/`providerConfig` 嵌套字段）并显示「DNS 验证记录需手动添加」提示；`validityLifetime`/`preferredChain`/`acmeProfile`/`disableCommonName`/`nameservers`/`dnsPropagationWait`/`dnsPropagationTimeout`/`dnsTTL`/`httpDelayWait`/`disableFollowCNAME`/`disableARI` 加 `hidden`；`keySource` 的 `reuse`/`custom` 置灰并自动回落到 `auto`；切换 CA 提供商时清空 `caProviderConfig` |
+| `ui/src/pages/settings/SettingsSSLProvider.tsx` | 全局默认 CA 列表过滤掉 `aws-acm`（它必须按节点指定 region，不是 ACME CA） |
+| `ui/src/i18n/resources/{zh,en}/nls.workflow.nodes.json` | 新增 `workflow_node.apply.form.ca_provider_aws_acm_region`、`…ca_provider_aws_acm_validation`、`…ca_provider_aws_acm_key_source` |
+
+行为要点：
+
+- `caProviderConfig` 以对象形态 `{ region: "us-east-1" }` 写入节点配置（嵌套 `Form.Item name={["caProviderConfig", "region"]}`），
+  与后端 `nodeCfg.CAProviderConfig["region"]` 对应；切换/清空 CA 提供商时 `setFieldValue("caProviderConfig", void 0)`。
+- aws-acm 模式下质询相关字段是**卸载**而不是仅隐藏：`Form` 为 `preserve={false}`，卸载后 `validateFields()`
+  不会因 `challengeType`/`provider` 必填而卡住提交，节点配置里也不再残留 ACME 质询字段。
+- 其余 CA 提供商（ACME 系）的表单字段、顺序与校验均未改动，`caProviderConfig` 在它们下面仍为空。
+
+## 3. 合并上游时的核对清单
 
 1. `internal/domain/provider.go`：确认 `CAProviderType*` 常量列表仍保持 ASCII 排序，
    我们的 `CAProviderTypeAWSCertificateManager` 仍在 `CAProviderTypeActalisSSL` 之后。
@@ -57,4 +75,13 @@
    上游若升级 AWS SDK，注意 `types.CertificateOptions`/`types.KeyAlgorithm` 等字段是否变化。
 5. `internal/workflow/engine/executor_bizapply.go` 的 `checkCanSkip` 无需改动（`caProvider` 相关
    配置项已在比较列表内）。
-6. 回归：`go build ./...`、`go vet ./internal/... ./cmd/...`、`go test ./internal/...`。
+6. `ui/src/domain/provider.ts`：确认 `ACCESS_PROVIDERS`/`CA_PROVIDERS` 仍是 ASCII 排序、AWS 的
+   `usages` 仍含 `ACCESS_USAGES.CA`、`caProvidersMap` 仍有 `CA_PROVIDERS.AWS_ACM` 项
+   （`name`/`icon`/`provider` 由 `type.split("-")[0]` 即 `aws` 派生，无需额外映射）。
+7. `ui/src/components/workflow/designer/forms/BizApplyNodeConfigForm.tsx`：确认
+   `isCAProviderAWSCertificateManager` 的 `Show`/`hidden` 分支仍在（上游若重排 `challenge`/`certificate`/
+   `advanced` 区段，需把 `Show when={!isCAProviderAWSCertificateManager}`、`caProviderConfig` 嵌套字段与各
+   `hidden` 条件一并搬过去）；`SettingsSSLProvider.tsx` 的默认 CA 过滤也需保留。
+8. UI 回归：`cd ui && npm ci && npm run build`，随后仓库根 `go build ./...`（`ui/dist` 由 `ui/embed.go`
+   嵌入，不入库）。`npm run lint` 在本分支基线上本就会因 prettier 的 `endOfLine: crlf` 与仓库内大量 LF
+   源码而失败，核对时只看非 prettier 规则有无新增问题。

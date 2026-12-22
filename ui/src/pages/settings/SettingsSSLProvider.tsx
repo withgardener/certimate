@@ -69,6 +69,8 @@ const SettingsSSLProviderCA = ({ className, style }: { className?: string; style
   const providers = caProvidersMap
     .values()
     .toArray()
+    // AWS Certificate Manager 需要在申请节点中指定 region，无法作为全局默认证书颁发机构
+    .filter((item) => item.type !== CA_PROVIDERS.AWS_ACM)
     .map((item) => {
       return {
         value: item.type,

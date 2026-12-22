@@ -32,6 +32,7 @@ import ACMEDns01ProviderSelect from "@/components/provider/ACMEDns01ProviderSele
 import ACMEHttp01ProviderSelect from "@/components/provider/ACMEHttp01ProviderSelect";
 import CAProviderSelect from "@/components/provider/CAProviderSelect";
 import Show from "@/components/Show";
+import Tips from "@/components/Tips";
 import { type AccessModel } from "@/domain/access";
 import { CA_PROVIDERS, acmeDns01ProvidersMap, acmeHttp01ProvidersMap, caProvidersMap } from "@/domain/provider";
 import { type WorkflowNodeConfigForBizApply, defaultNodeConfigForBizApply } from "@/domain/workflow";
@@ -44,6 +45,7 @@ import { isDomain, isHostname, isIPv4, isIPv6 } from "@/utils/validator";
 import { getPrivateKeyAlgorithm as getPKIXPrivateKeyAlgorithm, validatePEMPrivateKey } from "@/utils/x509";
 
 import { FormNestedFieldsContextProvider, NodeFormContextProvider } from "./_context";
+import BizApplyNodeConfigFieldsCAProviderAWSCertificateManager from "./BizApplyNodeConfigFieldsCAProviderAWSCertificateManager";
 import BizApplyNodeConfigFieldsProvider from "./BizApplyNodeConfigFieldsProvider";
 import { NodeType } from "../nodes/typings";
 
@@ -103,6 +105,9 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
   const fieldKeySource = Form.useWatch("keySource", { form: formInst, preserve: true });
   const fieldCAProvider = Form.useWatch("caProvider", { form: formInst, preserve: true });
   const fieldCAProviderAccessId = Form.useWatch("caProviderAccessId", { form: formInst, preserve: true });
+
+  // 当 CA 提供商为 AWS Certificate Manager 时，不走 ACME 协议，隐藏 ACME 专有配置项
+  const isCAProviderAWSCertificateManager = fieldCAProvider === CA_PROVIDERS.AWS_ACM;
 
   const renderNestedFieldProviderComponent = BizApplyNodeConfigFieldsProvider.useComponent(fieldChallengeType, fieldProvider, {});
 
@@ -197,6 +202,13 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
       }
     }
   }, [fieldCAProvider, fieldCAProviderAccessId, fieldCAProviderAccessOptional]);
+
+  useEffect(() => {
+    // AWS Certificate Manager 由服务端生成私钥，不支持复用已有私钥或使用自带私钥
+    if (isCAProviderAWSCertificateManager && (fieldKeySource === KEY_SOURCE_REUSE || fieldKeySource === KEY_SOURCE_CUSTOM)) {
+      formInst.setFieldValue("keySource", KEY_SOURCE_AUTO);
+    }
+  }, [isCAProviderAWSCertificateManager, fieldKeySource]);
 
   const handleIdentifierPick = (value: string) => {
     switch (value) {
@@ -296,12 +308,16 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
     if (value == null || value === "") {
       formInst.setFieldValue("caProvider", void 0);
       formInst.setFieldValue("caProviderAccessId", void 0);
+      // 清空上一个 CA 提供商的额外配置，避免残留（例如 aws-acm 的 region）
+      formInst.setFieldValue("caProviderConfig", void 0);
     } else if (value === initialValues?.caProvider) {
       formInst.setFieldValue("caProviderAccessId", initialValues?.caProviderAccessId);
     } else {
       if (caProvidersMap.get(fieldCAProvider!)?.provider !== caProvidersMap.get(value!)?.provider) {
         formInst.setFieldValue("caProviderAccessId", void 0);
       }
+      // 清空上一个 CA 提供商的额外配置，避免残留（例如 aws-acm 的 region）
+      formInst.setFieldValue("caProviderConfig", void 0);
     }
   };
 
@@ -384,102 +400,108 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
               </Typography.Text>
             </Divider>
 
-            <Form.Item
-              name="challengeType"
-              dependencies={["identifier", "domains", "ipaddrs"]}
-              label={t("workflow_node.apply.form.challenge_type.label")}
-              rules={[formRule]}
-              tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.challenge_type.tooltip") }}></span>}
-            >
-              <Radio.Group block onChange={(e) => handleChallengeTypeChange(e.target.value)}>
-                <Radio.Button disabled={fieldIdentifier === IDENTIFIER_IP} value={CHALLENGE_TYPE_DNS01}>
-                  DNS-01
-                </Radio.Button>
-                <Radio.Button value={CHALLENGE_TYPE_HTTP01}>HTTP-01</Radio.Button>
-              </Radio.Group>
-            </Form.Item>
+            <Show when={isCAProviderAWSCertificateManager}>
+              <Tips className="mb-4" message={t("workflow_node.apply.form.ca_provider_aws_acm_validation.tips")} />
+            </Show>
 
-            <Form.Item
-              name="provider"
-              dependencies={["challengeType"]}
-              label={
-                fieldChallengeType === CHALLENGE_TYPE_DNS01
-                  ? t("workflow_node.apply.form.provider_dns01.label")
-                  : fieldChallengeType === CHALLENGE_TYPE_HTTP01
-                    ? t("workflow_node.apply.form.provider_http01.label")
-                    : t("workflow_node.apply.form.provider.label")
-              }
-              rules={[formRule]}
-            >
-              {fieldChallengeType === CHALLENGE_TYPE_DNS01 ? (
-                <ACMEDns01ProviderSelect
-                  placeholder={t("workflow_node.apply.form.provider_dns01.placeholder")}
-                  showAvailability
-                  showSearch
-                  onSelect={handleProviderSelect}
-                  onClear={handleProviderSelect}
-                />
-              ) : fieldChallengeType === CHALLENGE_TYPE_HTTP01 ? (
-                <ACMEHttp01ProviderSelect
-                  placeholder={t("workflow_node.apply.form.provider_http01.placeholder")}
-                  showAvailability
-                  showSearch
-                  onSelect={handleProviderSelect}
-                  onClear={handleProviderSelect}
-                />
-              ) : (
-                <Select disabled placeholder={t("workflow_node.apply.form.provider.placeholder")} />
-              )}
-            </Form.Item>
-
-            <Form.Item
-              className="relative"
-              hidden={!showProviderAccess}
-              label={
-                fieldChallengeType === CHALLENGE_TYPE_DNS01
-                  ? t("workflow_node.apply.form.provider_access_dns01.label")
-                  : fieldChallengeType === CHALLENGE_TYPE_HTTP01
-                    ? t("workflow_node.apply.form.provider_access_http01.label")
-                    : t("workflow_node.apply.form.provider_access.label")
-              }
-            >
-              <div className="absolute -top-1.5 right-0 -translate-y-full">
-                <AccessEditDrawer
-                  mode="create"
-                  trigger={
-                    <Button size="small" type="link">
-                      {t("workflow_node.apply.form.provider_access.button")}
-                      <IconPlus size="1.25em" />
-                    </Button>
-                  }
-                  usage={fieldChallengeType === CHALLENGE_TYPE_DNS01 ? "dns" : fieldChallengeType === CHALLENGE_TYPE_HTTP01 ? "hosting" : "dns-hosting"}
-                  afterSubmit={(record) => {
-                    if (!accessOptionFilter(record.provider, record)) return;
-                    if (fieldChallengeType === CHALLENGE_TYPE_DNS01 && acmeDns01ProvidersMap.get(fieldProvider!)?.provider !== record.provider) return;
-                    if (fieldChallengeType === CHALLENGE_TYPE_HTTP01 && acmeHttp01ProvidersMap.get(fieldProvider!)?.provider !== record.provider) return;
-                    formInst.setFieldValue("providerAccessId", record.id);
-                  }}
-                />
-              </div>
-              <Form.Item name="providerAccessId" dependencies={["challengeType", "provider"]} rules={[formRule]} noStyle>
-                <AccessSelect
-                  disabled={!fieldProvider}
-                  placeholder={
-                    fieldChallengeType === CHALLENGE_TYPE_DNS01
-                      ? t("workflow_node.apply.form.provider_access_dns01.placeholder")
-                      : fieldChallengeType === CHALLENGE_TYPE_HTTP01
-                        ? t("workflow_node.apply.form.provider_access_http01.placeholder")
-                        : t("workflow_node.apply.form.provider_access.placeholder")
-                  }
-                  showSearch
-                  onFilter={accessOptionFilter}
-                />
+            <Show when={!isCAProviderAWSCertificateManager}>
+              <Form.Item
+                name="challengeType"
+                dependencies={["identifier", "domains", "ipaddrs"]}
+                label={t("workflow_node.apply.form.challenge_type.label")}
+                rules={[formRule]}
+                tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.challenge_type.tooltip") }}></span>}
+              >
+                <Radio.Group block onChange={(e) => handleChallengeTypeChange(e.target.value)}>
+                  <Radio.Button disabled={fieldIdentifier === IDENTIFIER_IP} value={CHALLENGE_TYPE_DNS01}>
+                    DNS-01
+                  </Radio.Button>
+                  <Radio.Button value={CHALLENGE_TYPE_HTTP01}>HTTP-01</Radio.Button>
+                </Radio.Group>
               </Form.Item>
-            </Form.Item>
 
-            <FormNestedFieldsContextProvider value={{ parentNamePath: "providerConfig" }}>
-              {renderNestedFieldProviderComponent && <>{renderNestedFieldProviderComponent}</>}
-            </FormNestedFieldsContextProvider>
+              <Form.Item
+                name="provider"
+                dependencies={["challengeType"]}
+                label={
+                  fieldChallengeType === CHALLENGE_TYPE_DNS01
+                    ? t("workflow_node.apply.form.provider_dns01.label")
+                    : fieldChallengeType === CHALLENGE_TYPE_HTTP01
+                      ? t("workflow_node.apply.form.provider_http01.label")
+                      : t("workflow_node.apply.form.provider.label")
+                }
+                rules={[formRule]}
+              >
+                {fieldChallengeType === CHALLENGE_TYPE_DNS01 ? (
+                  <ACMEDns01ProviderSelect
+                    placeholder={t("workflow_node.apply.form.provider_dns01.placeholder")}
+                    showAvailability
+                    showSearch
+                    onSelect={handleProviderSelect}
+                    onClear={handleProviderSelect}
+                  />
+                ) : fieldChallengeType === CHALLENGE_TYPE_HTTP01 ? (
+                  <ACMEHttp01ProviderSelect
+                    placeholder={t("workflow_node.apply.form.provider_http01.placeholder")}
+                    showAvailability
+                    showSearch
+                    onSelect={handleProviderSelect}
+                    onClear={handleProviderSelect}
+                  />
+                ) : (
+                  <Select disabled placeholder={t("workflow_node.apply.form.provider.placeholder")} />
+                )}
+              </Form.Item>
+
+              <Form.Item
+                className="relative"
+                hidden={!showProviderAccess}
+                label={
+                  fieldChallengeType === CHALLENGE_TYPE_DNS01
+                    ? t("workflow_node.apply.form.provider_access_dns01.label")
+                    : fieldChallengeType === CHALLENGE_TYPE_HTTP01
+                      ? t("workflow_node.apply.form.provider_access_http01.label")
+                      : t("workflow_node.apply.form.provider_access.label")
+                }
+              >
+                <div className="absolute -top-1.5 right-0 -translate-y-full">
+                  <AccessEditDrawer
+                    mode="create"
+                    trigger={
+                      <Button size="small" type="link">
+                        {t("workflow_node.apply.form.provider_access.button")}
+                        <IconPlus size="1.25em" />
+                      </Button>
+                    }
+                    usage={fieldChallengeType === CHALLENGE_TYPE_DNS01 ? "dns" : fieldChallengeType === CHALLENGE_TYPE_HTTP01 ? "hosting" : "dns-hosting"}
+                    afterSubmit={(record) => {
+                      if (!accessOptionFilter(record.provider, record)) return;
+                      if (fieldChallengeType === CHALLENGE_TYPE_DNS01 && acmeDns01ProvidersMap.get(fieldProvider!)?.provider !== record.provider) return;
+                      if (fieldChallengeType === CHALLENGE_TYPE_HTTP01 && acmeHttp01ProvidersMap.get(fieldProvider!)?.provider !== record.provider) return;
+                      formInst.setFieldValue("providerAccessId", record.id);
+                    }}
+                  />
+                </div>
+                <Form.Item name="providerAccessId" dependencies={["challengeType", "provider"]} rules={[formRule]} noStyle>
+                  <AccessSelect
+                    disabled={!fieldProvider}
+                    placeholder={
+                      fieldChallengeType === CHALLENGE_TYPE_DNS01
+                        ? t("workflow_node.apply.form.provider_access_dns01.placeholder")
+                        : fieldChallengeType === CHALLENGE_TYPE_HTTP01
+                          ? t("workflow_node.apply.form.provider_access_http01.placeholder")
+                          : t("workflow_node.apply.form.provider_access.placeholder")
+                    }
+                    showSearch
+                    onFilter={accessOptionFilter}
+                  />
+                </Form.Item>
+              </Form.Item>
+
+              <FormNestedFieldsContextProvider value={{ parentNamePath: "providerConfig" }}>
+                {renderNestedFieldProviderComponent && <>{renderNestedFieldProviderComponent}</>}
+              </FormNestedFieldsContextProvider>
+            </Show>
           </div>
 
           <div id="certificate" data-anchor="certificate">
@@ -489,11 +511,20 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
               </Typography.Text>
             </Divider>
 
-            <Form.Item name="keySource" label={t("workflow_node.apply.form.key_source.label")} rules={[formRule]}>
+            <Form.Item
+              name="keySource"
+              label={t("workflow_node.apply.form.key_source.label")}
+              extra={isCAProviderAWSCertificateManager ? t("workflow_node.apply.form.ca_provider_aws_acm_key_source.help") : void 0}
+              rules={[formRule]}
+            >
               <Radio.Group block onChange={(e) => handleKeySourceChange(e.target.value)}>
                 <Radio.Button value={KEY_SOURCE_AUTO}>{t("workflow_node.apply.form.key_source.option.auto.label")}</Radio.Button>
-                <Radio.Button value={KEY_SOURCE_REUSE}>{t("workflow_node.apply.form.key_source.option.reuse.label")}</Radio.Button>
-                <Radio.Button value={KEY_SOURCE_CUSTOM}>{t("workflow_node.apply.form.key_source.option.custom.label")}</Radio.Button>
+                <Radio.Button disabled={isCAProviderAWSCertificateManager} value={KEY_SOURCE_REUSE}>
+                  {t("workflow_node.apply.form.key_source.option.reuse.label")}
+                </Radio.Button>
+                <Radio.Button disabled={isCAProviderAWSCertificateManager} value={KEY_SOURCE_CUSTOM}>
+                  {t("workflow_node.apply.form.key_source.option.custom.label")}
+                </Radio.Button>
               </Radio.Group>
             </Form.Item>
 
@@ -591,8 +622,15 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
               </Form.Item>
             </Form.Item>
 
+            <Show when={isCAProviderAWSCertificateManager}>
+              <FormNestedFieldsContextProvider value={{ parentNamePath: "caProviderConfig" }}>
+                <BizApplyNodeConfigFieldsCAProviderAWSCertificateManager />
+              </FormNestedFieldsContextProvider>
+            </Show>
+
             <Form.Item
               name="validityLifetime"
+              hidden={isCAProviderAWSCertificateManager}
               label={t("workflow_node.apply.form.validity_lifetime.label")}
               extra={t("workflow_node.apply.form.validity_lifetime.help")}
               rules={[formRule]}
@@ -603,6 +641,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="preferredChain"
+              hidden={isCAProviderAWSCertificateManager}
               label={t("workflow_node.apply.form.preferred_chain.label")}
               extra={t("workflow_node.apply.form.preferred_chain.help")}
               rules={[formRule]}
@@ -635,6 +674,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="acmeProfile"
+              hidden={isCAProviderAWSCertificateManager}
               label={t("workflow_node.apply.form.acme_profile.label")}
               extra={t("workflow_node.apply.form.acme_profile.help")}
               rules={[formRule]}
@@ -663,6 +703,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="disableCommonName"
+              hidden={isCAProviderAWSCertificateManager}
               label={t("workflow_node.apply.form.disable_cn.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.disable_cn.tooltip") }}></span>}
@@ -680,7 +721,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="nameservers"
-              hidden={fieldIdentifier !== IDENTIFIER_DOMAIN}
+              hidden={isCAProviderAWSCertificateManager || fieldIdentifier !== IDENTIFIER_DOMAIN}
               label={t("workflow_node.apply.form.nameservers.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.nameservers.tooltip") }}></span>}
@@ -696,7 +737,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="dnsPropagationWait"
-              hidden={fieldChallengeType !== CHALLENGE_TYPE_DNS01}
+              hidden={isCAProviderAWSCertificateManager || fieldChallengeType !== CHALLENGE_TYPE_DNS01}
               label={t("workflow_node.apply.form.dns_propagation_wait.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.dns_propagation_wait.tooltip") }}></span>}
@@ -713,7 +754,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="dnsPropagationTimeout"
-              hidden={fieldChallengeType !== CHALLENGE_TYPE_DNS01}
+              hidden={isCAProviderAWSCertificateManager || fieldChallengeType !== CHALLENGE_TYPE_DNS01}
               label={t("workflow_node.apply.form.dns_propagation_timeout.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.dns_propagation_timeout.tooltip") }}></span>}
@@ -730,7 +771,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="dnsTTL"
-              hidden={fieldChallengeType !== CHALLENGE_TYPE_DNS01}
+              hidden={isCAProviderAWSCertificateManager || fieldChallengeType !== CHALLENGE_TYPE_DNS01}
               label={t("workflow_node.apply.form.dns_ttl.label")}
               extra={t("workflow_node.apply.form.dns_ttl.help")}
               rules={[formRule]}
@@ -748,7 +789,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="httpDelayWait"
-              hidden={fieldChallengeType !== CHALLENGE_TYPE_HTTP01}
+              hidden={isCAProviderAWSCertificateManager || fieldChallengeType !== CHALLENGE_TYPE_HTTP01}
               label={t("workflow_node.apply.form.http_delay_wait.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.http_delay_wait.tooltip") }}></span>}
@@ -765,7 +806,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="disableFollowCNAME"
-              hidden={fieldChallengeType !== CHALLENGE_TYPE_DNS01}
+              hidden={isCAProviderAWSCertificateManager || fieldChallengeType !== CHALLENGE_TYPE_DNS01}
               label={t("workflow_node.apply.form.disable_follow_cname.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.disable_follow_cname.tooltip") }}></span>}
@@ -775,6 +816,7 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="disableARI"
+              hidden={isCAProviderAWSCertificateManager}
               label={t("workflow_node.apply.form.disable_ari.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.disable_ari.tooltip") }}></span>}
