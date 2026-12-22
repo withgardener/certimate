@@ -112,6 +112,9 @@ func (c *Client) ObtainCertificate(ctx context.Context, request *ObtainCertifica
 	reqIn := &acm.RequestCertificateInput{
 		DomainName:   aws.String(domains[0]),
 		KeyAlgorithm: keyAlgorithm,
+		// 注意：顶层 ValidationMethod 与 Options.ValidationMethod 都要显式指定 DNS；
+		// 只写 Options 时 ACM 仍会按顶层缺省值走 EMAIL 验证（请求证书时验证方法会被定成电子邮件）
+		ValidationMethod: types.ValidationMethodDns,
 		// 幂等令牌由域名列表与密钥算法生成，保证一小时内反复重跑时不会在 ACM 中生成重复的证书请求
 		IdempotencyToken: aws.String(newIdempotencyToken(domains, keyAlgorithm)),
 		Options: &types.CertificateOptions{

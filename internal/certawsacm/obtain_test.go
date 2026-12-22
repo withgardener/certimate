@@ -385,6 +385,9 @@ func TestObtainCertificateWithValidatedDomain(t *testing.T) {
 	if token, _ := acmServer.requestInput["IdempotencyToken"].(string); len(token) != idempotencyTokenLength {
 		t.Fatalf("expected IdempotencyToken of length %d, got '%s'", idempotencyTokenLength, token)
 	}
+	if got := acmServer.requestInput["ValidationMethod"]; got != "DNS" {
+		t.Fatalf("expected ValidationMethod 'DNS', got '%v'", got)
+	}
 	options, _ := acmServer.requestInput["Options"].(map[string]any)
 	if options["Export"] != "ENABLED" {
 		t.Fatalf("expected Options.Export 'ENABLED', got '%v'", options["Export"])

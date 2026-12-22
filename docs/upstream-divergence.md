@@ -19,7 +19,7 @@
 
 - 复用现有 AWS 授权（`domain.AccessConfigForAWS`：`authMethod`/`accessKeyId`/`secretAccessKey`），
   区域取自节点配置 `caProviderConfig.region`（必填）。
-- 流程：`RequestCertificate`（`Options.Export=ENABLED`、`Options.ValidationMethod=DNS`，
+- 流程：`RequestCertificate`（`Options.Export=ENABLED`，顶层 `ValidationMethod=DNS` 与 `Options.ValidationMethod=DNS` 都要写——只写 `Options` 时 ACM 会默认成 EMAIL 验证；
   `DomainName` = 第一个域名，其余进 `SubjectAlternativeNames`）→ `DescribeCertificate` →
   `ExportCertificate`（随机 ASCII 口令，解密后输出未加密 PEM）。
 - **DNS 验证记录需用户手动添加**：首次运行（域名验证状态仍为 `PENDING_VALIDATION`）时，
