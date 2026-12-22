@@ -162,17 +162,18 @@ func (t CAProviderType) String() string {
 NOTICE: If you add new constant, please keep ASCII order.
 */
 const (
-	CAProviderTypeACMECA              = CAProviderType(AccessProviderTypeACMECA)
-	CAProviderTypeActalisSSL          = CAProviderType(AccessProviderTypeActalisSSL)
-	CAProviderTypeDigiCert            = CAProviderType(AccessProviderTypeDigiCert)
-	CAProviderTypeGlobalSignAtlas     = CAProviderType(AccessProviderTypeGlobalSignAtlas)
-	CAProviderTypeGoogleTrustServices = CAProviderType(AccessProviderTypeGoogleTrustServices)
-	CAProviderTypeLetsEncrypt         = CAProviderType(AccessProviderTypeLetsEncrypt)
-	CAProviderTypeLetsEncryptStaging  = CAProviderType(AccessProviderTypeLetsEncryptStaging)
-	CAProviderTypeLiteSSL             = CAProviderType(AccessProviderTypeLiteSSL)
-	CAProviderTypeSectigo             = CAProviderType(AccessProviderTypeSectigo)
-	CAProviderTypeSSLCom              = CAProviderType(AccessProviderTypeSSLCOM)
-	CAProviderTypeZeroSSL             = CAProviderType(AccessProviderTypeZeroSSL)
+	CAProviderTypeACMECA                = CAProviderType(AccessProviderTypeACMECA)
+	CAProviderTypeActalisSSL            = CAProviderType(AccessProviderTypeActalisSSL)
+	CAProviderTypeAWSCertificateManager = CAProviderType(AccessProviderTypeAWS + "-acm")
+	CAProviderTypeDigiCert              = CAProviderType(AccessProviderTypeDigiCert)
+	CAProviderTypeGlobalSignAtlas       = CAProviderType(AccessProviderTypeGlobalSignAtlas)
+	CAProviderTypeGoogleTrustServices   = CAProviderType(AccessProviderTypeGoogleTrustServices)
+	CAProviderTypeLetsEncrypt           = CAProviderType(AccessProviderTypeLetsEncrypt)
+	CAProviderTypeLetsEncryptStaging    = CAProviderType(AccessProviderTypeLetsEncryptStaging)
+	CAProviderTypeLiteSSL               = CAProviderType(AccessProviderTypeLiteSSL)
+	CAProviderTypeSectigo               = CAProviderType(AccessProviderTypeSectigo)
+	CAProviderTypeSSLCom                = CAProviderType(AccessProviderTypeSSLCOM)
+	CAProviderTypeZeroSSL               = CAProviderType(AccessProviderTypeZeroSSL)
 )
 
 type ACMEChallengeProviderType string
