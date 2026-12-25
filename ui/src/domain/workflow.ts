@@ -113,6 +113,9 @@ export type WorkflowNodeConfigForBizApply = {
   dnsPropagationTimeout?: number;
   dnsTTL?: number;
   httpDelayWait?: number;
+  dnsPersistIssuerDomainName?: string;
+  dnsPersistWait?: number;
+  dnsPersistUntil?: number;
   disableFollowCNAME?: boolean;
   disableARI?: boolean;
   skipBeforeExpiryDays: number;

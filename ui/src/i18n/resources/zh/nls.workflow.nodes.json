@@ -131,9 +131,13 @@
         "placeholder": "请选择质询方式",
         "errmsg": {
           "no_wildcard_in_http01": "HTTP-01 质询无法用于申请泛域名证书。",
-          "no_ip_in_dns01": "DNS-01 质询无法用于申请 IP 地址证书。"
+          "no_ip_in_dns01": "DNS-01 质询无法用于申请 IP 地址证书。",
+          "no_ip_in_dnspersist01": "DNS-PERSIST-01 质询无法用于申请 IP 地址证书。"
         },
         "tooltip": "表示证书颁发机构如何验证你对域名的控制权。<br><a href=\"https://letsencrypt.org/zh-cn/docs/challenge-types/\" target=\"_blank\">点此了解更多</a>。"
+      },
+      "challenge_type_dnspersist01": {
+        "tips": "DNS-PERSIST-01 使用常驻的 _validation-persist TXT 记录验证域名，无需选择质询提供商。请先在域名下添加形如 pki.goog; accounturi=<ACME 账户 URI>; policy=wildcard 的 TXT 记录。"
       },
       "provider": {
         "label": "提供商",
@@ -271,6 +275,23 @@
         "placeholder": "请输入 HTTP 服务器等待时间",
         "unit": "秒",
         "tooltip": "表示在 ACME HTTP-01 质询时的 HTTP 服务器等待时间。如果你不了解此选项的用途，保持默认即可。"
+      },
+      "dns_persist_issuer_domain_name": {
+        "label": "发行人域名（可选）",
+        "placeholder": "请输入发行人域名（例如：pki.goog）",
+        "tooltip": "表示 ACME DNS-PERSIST-01 质询使用的 issuer-domain-name，需为 ACME 服务端提供的值之一。不填写时由 lego 自动选择。"
+      },
+      "dns_persist_wait": {
+        "label": "等待时间（可选）",
+        "placeholder": "请输入等待时间",
+        "unit": "秒",
+        "tooltip": "表示在 ACME DNS-PERSIST-01 质询时等待 TXT 记录就绪的时间。不填写时使用 lego 默认值（60 秒）。"
+      },
+      "dns_persist_until": {
+        "label": "记录有效期截止时间（可选）",
+        "placeholder": "请输入 UNIX 时间戳",
+        "unit": "秒",
+        "tooltip": "表示写入 TXT 记录中的 persistUntil 值（UNIX 时间戳，秒）。不填写时不写入该字段。"
       },
       "disable_follow_cname": {
         "label": "阻止 CNAME 跟随",

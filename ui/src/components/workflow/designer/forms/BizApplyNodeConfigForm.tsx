@@ -56,6 +56,7 @@ const IDENTIFIER_IP = "ip" as const;
 
 const CHALLENGE_TYPE_DNS01 = "dns-01" as const;
 const CHALLENGE_TYPE_HTTP01 = "http-01" as const;
+const CHALLENGE_TYPE_DNSPERSIST01 = "dns-persist-01" as const;
 
 const KEY_SOURCE_AUTO = "auto" as const;
 const KEY_SOURCE_REUSE = "reuse" as const;
@@ -279,6 +280,19 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
           resetFieldIfInvalid("dnsTTL");
         }
         break;
+
+      case CHALLENGE_TYPE_DNSPERSIST01:
+        {
+          // dns-persist-01 使用常驻 TXT 记录，无需质询提供商
+          formInst.setFieldValue("provider", void 0);
+          formInst.setFieldValue("providerAccessId", void 0);
+          formInst.setFieldValue("providerConfig", void 0);
+
+          resetFieldIfInvalid("httpDelayWait");
+          resetFieldIfInvalid("dnsTTL");
+          resetFieldIfInvalid("disableFollowCNAME");
+        }
+        break;
     }
   };
 
@@ -417,90 +431,158 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
                     DNS-01
                   </Radio.Button>
                   <Radio.Button value={CHALLENGE_TYPE_HTTP01}>HTTP-01</Radio.Button>
+                  <Radio.Button disabled={fieldIdentifier === IDENTIFIER_IP} value={CHALLENGE_TYPE_DNSPERSIST01}>
+                    DNS-PERSIST-01
+                  </Radio.Button>
                 </Radio.Group>
               </Form.Item>
 
-              <Form.Item
-                name="provider"
-                dependencies={["challengeType"]}
-                label={
-                  fieldChallengeType === CHALLENGE_TYPE_DNS01
-                    ? t("workflow_node.apply.form.provider_dns01.label")
-                    : fieldChallengeType === CHALLENGE_TYPE_HTTP01
-                      ? t("workflow_node.apply.form.provider_http01.label")
-                      : t("workflow_node.apply.form.provider.label")
-                }
-                rules={[formRule]}
-              >
-                {fieldChallengeType === CHALLENGE_TYPE_DNS01 ? (
-                  <ACMEDns01ProviderSelect
-                    placeholder={t("workflow_node.apply.form.provider_dns01.placeholder")}
-                    showAvailability
-                    showSearch
-                    onSelect={handleProviderSelect}
-                    onClear={handleProviderSelect}
-                  />
-                ) : fieldChallengeType === CHALLENGE_TYPE_HTTP01 ? (
-                  <ACMEHttp01ProviderSelect
-                    placeholder={t("workflow_node.apply.form.provider_http01.placeholder")}
-                    showAvailability
-                    showSearch
-                    onSelect={handleProviderSelect}
-                    onClear={handleProviderSelect}
-                  />
-                ) : (
-                  <Select disabled placeholder={t("workflow_node.apply.form.provider.placeholder")} />
-                )}
-              </Form.Item>
+              <Show when={fieldChallengeType !== CHALLENGE_TYPE_DNSPERSIST01}>
+                <Form.Item
+                  name="provider"
+                  dependencies={["challengeType"]}
+                  label={
+                    fieldChallengeType === CHALLENGE_TYPE_DNS01
+                      ? t("workflow_node.apply.form.provider_dns01.label")
+                      : fieldChallengeType === CHALLENGE_TYPE_HTTP01
+                        ? t("workflow_node.apply.form.provider_http01.label")
+                        : t("workflow_node.apply.form.provider.label")
+                  }
+                  rules={[formRule]}
+                >
+                  {fieldChallengeType === CHALLENGE_TYPE_DNS01 ? (
+                    <ACMEDns01ProviderSelect
+                      placeholder={t("workflow_node.apply.form.provider_dns01.placeholder")}
+                      showAvailability
+                      showSearch
+                      onSelect={handleProviderSelect}
+                      onClear={handleProviderSelect}
+                    />
+                  ) : fieldChallengeType === CHALLENGE_TYPE_HTTP01 ? (
+                    <ACMEHttp01ProviderSelect
+                      placeholder={t("workflow_node.apply.form.provider_http01.placeholder")}
+                      showAvailability
+                      showSearch
+                      onSelect={handleProviderSelect}
+                      onClear={handleProviderSelect}
+                    />
+                  ) : (
+                    <Select disabled placeholder={t("workflow_node.apply.form.provider.placeholder")} />
+                  )}
+                </Form.Item>
 
-              <Form.Item
-                className="relative"
-                hidden={!showProviderAccess}
-                label={
-                  fieldChallengeType === CHALLENGE_TYPE_DNS01
-                    ? t("workflow_node.apply.form.provider_access_dns01.label")
-                    : fieldChallengeType === CHALLENGE_TYPE_HTTP01
-                      ? t("workflow_node.apply.form.provider_access_http01.label")
-                      : t("workflow_node.apply.form.provider_access.label")
-                }
-              >
-                <div className="absolute -top-1.5 right-0 -translate-y-full">
-                  <AccessEditDrawer
-                    mode="create"
-                    trigger={
-                      <Button size="small" type="link">
-                        {t("workflow_node.apply.form.provider_access.button")}
-                        <IconPlus size="1.25em" />
-                      </Button>
-                    }
-                    usage={fieldChallengeType === CHALLENGE_TYPE_DNS01 ? "dns" : fieldChallengeType === CHALLENGE_TYPE_HTTP01 ? "hosting" : "dns-hosting"}
-                    afterSubmit={(record) => {
-                      if (!accessOptionFilter(record.provider, record)) return;
-                      if (fieldChallengeType === CHALLENGE_TYPE_DNS01 && acmeDns01ProvidersMap.get(fieldProvider!)?.provider !== record.provider) return;
-                      if (fieldChallengeType === CHALLENGE_TYPE_HTTP01 && acmeHttp01ProvidersMap.get(fieldProvider!)?.provider !== record.provider) return;
-                      formInst.setFieldValue("providerAccessId", record.id);
+                <Form.Item
+                  className="relative"
+                  hidden={!showProviderAccess}
+                  label={
+                    fieldChallengeType === CHALLENGE_TYPE_DNS01
+                      ? t("workflow_node.apply.form.provider_access_dns01.label")
+                      : fieldChallengeType === CHALLENGE_TYPE_HTTP01
+                        ? t("workflow_node.apply.form.provider_access_http01.label")
+                        : t("workflow_node.apply.form.provider_access.label")
+                  }
+                >
+                  <div className="absolute -top-1.5 right-0 -translate-y-full">
+                    <AccessEditDrawer
+                      mode="create"
+                      trigger={
+                        <Button size="small" type="link">
+                          {t("workflow_node.apply.form.provider_access.button")}
+                          <IconPlus size="1.25em" />
+                        </Button>
+                      }
+                      usage={fieldChallengeType === CHALLENGE_TYPE_DNS01 ? "dns" : fieldChallengeType === CHALLENGE_TYPE_HTTP01 ? "hosting" : "dns-hosting"}
+                      afterSubmit={(record) => {
+                        if (!accessOptionFilter(record.provider, record)) return;
+                        if (fieldChallengeType === CHALLENGE_TYPE_DNS01 && acmeDns01ProvidersMap.get(fieldProvider!)?.provider !== record.provider) return;
+                        if (fieldChallengeType === CHALLENGE_TYPE_HTTP01 && acmeHttp01ProvidersMap.get(fieldProvider!)?.provider !== record.provider) return;
+                        formInst.setFieldValue("providerAccessId", record.id);
+                      }}
+                    />
+                  </div>
+                  <Form.Item name="providerAccessId" dependencies={["challengeType", "provider"]} rules={[formRule]} noStyle>
+                    <AccessSelect
+                      disabled={!fieldProvider}
+                      placeholder={
+                        fieldChallengeType === CHALLENGE_TYPE_DNS01
+                          ? t("workflow_node.apply.form.provider_access_dns01.placeholder")
+                          : fieldChallengeType === CHALLENGE_TYPE_HTTP01
+                            ? t("workflow_node.apply.form.provider_access_http01.placeholder")
+                            : t("workflow_node.apply.form.provider_access.placeholder")
+                      }
+                      showSearch
+                      onFilter={accessOptionFilter}
+                    />
+                  </Form.Item>
+                </Form.Item>
+
+                <FormNestedFieldsContextProvider value={{ parentNamePath: "providerConfig" }}>
+                  {renderNestedFieldProviderComponent && <>{renderNestedFieldProviderComponent}</>}
+                </FormNestedFieldsContextProvider>
+              </Show>
+
+              <Show when={fieldChallengeType === CHALLENGE_TYPE_DNSPERSIST01}>
+                <Tips className="mb-4" message={t("workflow_node.apply.form.challenge_type_dnspersist01.tips")} />
+
+                <Form.Item
+                  name="dnsPersistIssuerDomainName"
+                  dependencies={["challengeType"]}
+                  label={t("workflow_node.apply.form.dns_persist_issuer_domain_name.label")}
+                  rules={[formRule]}
+                  tooltip={
+                    <span
+                      dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.dns_persist_issuer_domain_name.tooltip") }}
+                    ></span>
+                  }
+                >
+                  <AutoComplete
+                    allowClear
+                    options={[
+                      {
+                        label: "pki.goog",
+                        value: "pki.goog",
+                      },
+                    ]}
+                    placeholder={t("workflow_node.apply.form.dns_persist_issuer_domain_name.placeholder")}
+                    showSearch={{
+                      filterOption: (inputValue, option) => matchSearchOption(inputValue, option!),
                     }}
                   />
-                </div>
-                <Form.Item name="providerAccessId" dependencies={["challengeType", "provider"]} rules={[formRule]} noStyle>
-                  <AccessSelect
-                    disabled={!fieldProvider}
-                    placeholder={
-                      fieldChallengeType === CHALLENGE_TYPE_DNS01
-                        ? t("workflow_node.apply.form.provider_access_dns01.placeholder")
-                        : fieldChallengeType === CHALLENGE_TYPE_HTTP01
-                          ? t("workflow_node.apply.form.provider_access_http01.placeholder")
-                          : t("workflow_node.apply.form.provider_access.placeholder")
-                    }
-                    showSearch
-                    onFilter={accessOptionFilter}
+                </Form.Item>
+
+                <Form.Item
+                  name="dnsPersistWait"
+                  dependencies={["challengeType"]}
+                  label={t("workflow_node.apply.form.dns_persist_wait.label")}
+                  rules={[formRule]}
+                  tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.dns_persist_wait.tooltip") }}></span>}
+                >
+                  <Input
+                    type="number"
+                    allowClear
+                    min={0}
+                    max={3600}
+                    placeholder={t("workflow_node.apply.form.dns_persist_wait.placeholder")}
+                    suffix={t("workflow_node.apply.form.dns_persist_wait.unit")}
                   />
                 </Form.Item>
-              </Form.Item>
 
-              <FormNestedFieldsContextProvider value={{ parentNamePath: "providerConfig" }}>
-                {renderNestedFieldProviderComponent && <>{renderNestedFieldProviderComponent}</>}
-              </FormNestedFieldsContextProvider>
+                <Form.Item
+                  name="dnsPersistUntil"
+                  dependencies={["challengeType"]}
+                  label={t("workflow_node.apply.form.dns_persist_until.label")}
+                  rules={[formRule]}
+                  tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.dns_persist_until.tooltip") }}></span>}
+                >
+                  <Input
+                    type="number"
+                    allowClear
+                    min={0}
+                    placeholder={t("workflow_node.apply.form.dns_persist_until.placeholder")}
+                    suffix={t("workflow_node.apply.form.dns_persist_until.unit")}
+                  />
+                </Form.Item>
+              </Show>
             </Show>
           </div>
 
@@ -737,7 +819,10 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="dnsPropagationWait"
-              hidden={isCAProviderAWSCertificateManager || fieldChallengeType !== CHALLENGE_TYPE_DNS01}
+              hidden={
+                isCAProviderAWSCertificateManager ||
+                (fieldChallengeType !== CHALLENGE_TYPE_DNS01 && fieldChallengeType !== CHALLENGE_TYPE_DNSPERSIST01)
+              }
               label={t("workflow_node.apply.form.dns_propagation_wait.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.dns_propagation_wait.tooltip") }}></span>}
@@ -754,7 +839,10 @@ const BizApplyNodeConfigForm = ({ node, ...props }: BizApplyNodeConfigFormProps)
 
             <Form.Item
               name="dnsPropagationTimeout"
-              hidden={isCAProviderAWSCertificateManager || fieldChallengeType !== CHALLENGE_TYPE_DNS01}
+              hidden={
+                isCAProviderAWSCertificateManager ||
+                (fieldChallengeType !== CHALLENGE_TYPE_DNS01 && fieldChallengeType !== CHALLENGE_TYPE_DNSPERSIST01)
+              }
               label={t("workflow_node.apply.form.dns_propagation_timeout.label")}
               rules={[formRule]}
               tooltip={<span dangerouslySetInnerHTML={{ __html: t("workflow_node.apply.form.dns_propagation_timeout.tooltip") }}></span>}
@@ -1114,7 +1202,7 @@ const getSchema = ({ i18n = getI18n() }: { i18n?: ReturnType<typeof getI18n> }) 
         }, t("common.errmsg.ip_invalid")),
       contactEmail: z.email(),
       // 当 CA 提供商为 AWS Certificate Manager 时不走 ACME 协议，无需配置质询方式与质询提供商
-      challengeType: z.enum([CHALLENGE_TYPE_DNS01, CHALLENGE_TYPE_HTTP01]).nullish(),
+      challengeType: z.enum([CHALLENGE_TYPE_DNS01, CHALLENGE_TYPE_HTTP01, CHALLENGE_TYPE_DNSPERSIST01]).nullish(),
       provider: z.string().nullish(),
       providerAccessId: z.string().nullish(),
       providerConfig: z.any().nullish(),
@@ -1141,6 +1229,9 @@ const getSchema = ({ i18n = getI18n() }: { i18n?: ReturnType<typeof getI18n> }) 
       dnsPropagationTimeout: z.coerce.number().int().gt(0).or(z.literal("")).nullish(),
       dnsTTL: z.coerce.number().int().gt(0).or(z.literal("")).nullish(),
       httpDelayWait: z.coerce.number().int().gt(0).or(z.literal("")).nullish(),
+      dnsPersistIssuerDomainName: z.string().nullish(),
+      dnsPersistWait: z.coerce.number().int().gte(0).or(z.literal("")).nullish(),
+      dnsPersistUntil: z.coerce.number().int().gt(0).or(z.literal("")).nullish(),
       disableCommonName: z.boolean().nullish(),
       disableFollowCNAME: z.boolean().nullish(),
       disableARI: z.boolean().nullish(),
@@ -1149,7 +1240,7 @@ const getSchema = ({ i18n = getI18n() }: { i18n?: ReturnType<typeof getI18n> }) 
     .superRefine((values, ctx) => {
       // ACME 系 CA 提供商仍要求配置质询方式与质询提供商；aws-acm 模式无需配置
       if (values.caProvider !== CA_PROVIDERS.AWS_ACM) {
-        const scChallengeType = z.enum([CHALLENGE_TYPE_DNS01, CHALLENGE_TYPE_HTTP01]);
+        const scChallengeType = z.enum([CHALLENGE_TYPE_DNS01, CHALLENGE_TYPE_HTTP01, CHALLENGE_TYPE_DNSPERSIST01]);
         const spChallengeType = scChallengeType.safeParse(values.challengeType);
         if (!spChallengeType.success) {
           ctx.addIssue({
@@ -1159,14 +1250,17 @@ const getSchema = ({ i18n = getI18n() }: { i18n?: ReturnType<typeof getI18n> }) 
           });
         }
 
-        const scProvider = z.string().nonempty();
-        const spProvider = scProvider.safeParse(values.provider);
-        if (!spProvider.success) {
-          ctx.addIssue({
-            code: "custom",
-            message: z.treeifyError(spProvider.error).errors.join(),
-            path: ["provider"],
-          });
+        // dns-persist-01 使用常驻 TXT 记录，不需要（也不校验）质询提供商
+        if (values.challengeType !== CHALLENGE_TYPE_DNSPERSIST01) {
+          const scProvider = z.string().nonempty();
+          const spProvider = scProvider.safeParse(values.provider);
+          if (!spProvider.success) {
+            ctx.addIssue({
+              code: "custom",
+              message: z.treeifyError(spProvider.error).errors.join(),
+              path: ["provider"],
+            });
+          }
         }
       }
 
@@ -1222,6 +1316,18 @@ const getSchema = ({ i18n = getI18n() }: { i18n?: ReturnType<typeof getI18n> }) 
                 ctx.addIssue({
                   code: "custom",
                   message: t("workflow_node.apply.form.challenge_type.errmsg.no_wildcard_in_http01"),
+                  path: ["challengeType"],
+                });
+              }
+            }
+            break;
+
+          case CHALLENGE_TYPE_DNSPERSIST01:
+            {
+              if (values.ipaddrs) {
+                ctx.addIssue({
+                  code: "custom",
+                  message: t("workflow_node.apply.form.challenge_type.errmsg.no_ip_in_dnspersist01"),
                   path: ["challengeType"],
                 });
               }

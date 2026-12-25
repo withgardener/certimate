@@ -131,9 +131,13 @@
         "placeholder": "Please select challenge type",
         "errmsg": {
           "no_wildcard_in_http01": "Could not use HTTP-01 challenge to request wildcard domain certificates.",
-          "no_ip_in_dns01": "Could not use DNS-01 challenge to request IP address certificates."
+          "no_ip_in_dns01": "Could not use DNS-01 challenge to request IP address certificates.",
+          "no_ip_in_dnspersist01": "Could not use DNS-PERSIST-01 challenge to request IP address certificates."
         },
         "tooltip": "It determines how the CAs verifies your control over the domain names. <br><a href=\"https://letsencrypt.org/docs/challenge-types/\" target=\"_blank\">Click here to learn more</a>."
+      },
+      "challenge_type_dnspersist01": {
+        "tips": "DNS-PERSIST-01 validates domain names with a persistent _validation-persist TXT record, so no challenge provider is required. Please add a TXT record whose value looks like pki.goog; accounturi=<ACME account URI>; policy=wildcard first."
       },
       "provider": {
         "label": "Provider",
@@ -272,6 +276,23 @@
         "placeholder": "Please enter HTTP delay waiting time",
         "unit": "seconds",
         "tooltip": "It determines a delay between the start of the HTTP server and the challenge validation during ACME HTTP-01 challenge. If you don't understand this option, just keep it by default."
+      },
+      "dns_persist_issuer_domain_name": {
+        "label": "Issuer domain name (Optional)",
+        "placeholder": "Please enter issuer domain name (e.g. pki.goog)",
+        "tooltip": "It determines the issuer-domain-name used by the ACME DNS-PERSIST-01 challenge. It must be one of the values offered by the ACME server. Leave it blank to let lego choose automatically."
+      },
+      "dns_persist_wait": {
+        "label": "Waiting time (Optional)",
+        "placeholder": "Please enter waiting time",
+        "unit": "seconds",
+        "tooltip": "It determines how long to wait for the TXT record to become available during ACME DNS-PERSIST-01 challenge. Leave it blank to use the lego default (60 seconds)."
+      },
+      "dns_persist_until": {
+        "label": "Record persistUntil (Optional)",
+        "placeholder": "Please enter UNIX timestamp",
+        "unit": "seconds",
+        "tooltip": "It determines the persistUntil value written into the TXT record (UNIX timestamp in seconds). Leave it blank to omit it."
       },
       "disable_follow_cname": {
         "label": "Disable CNAME following",

@@ -159,3 +159,42 @@ UI 表单校验要点：
    上游若重排这两个文件，需把 veilx 的两行一并搬过去并保持 ASCII 排序。
 7. i18n 三组 key（`provider.veilx`、`access.form.veilx_*`、`workflow_node.deploy.form.veilx_*`）需与表单引用完全一致，中英文档同时存在。
 8. 回归：`go test ./pkg/core/deployer/providers/veilx/...`（假 veilx 服务的单元测试，不依赖真实账号）与 `cd ui && npm run build`。
+
+## 6. 新增质询方式：`dns-persist-01`（Google Trust Services 持久化 DNS 验证）
+
+新增 `dns-01`、`http-01` 之外的第三种质询方式 `dns-persist-01`（draft-ietf-acme-dns-persist-01），
+记录名 `_validation-persist.<domain>`、TXT 值形如 `pki.goog; accounturi=<ACME 账户 URI>; policy=wildcard`，
+记录常驻，续期时无需再改 DNS，也不需要 DNS API 提供商。纯加法改动，`dns-01`/`http-01`/`aws-acm` 分支行为未改。
+
+| 文件 | 改动 |
+| --- | --- |
+| `internal/certacme/client_challenge.go` | **新增文件**：把原 `ObtainCertificate` 中的质询 switch 原样搬进 `configureChallenge(mgr, request)`（新增 `acmeChallengeManager` 接口，`*resolver.SolverManager` 即实现）；新增 `CHALLENGE_TYPE_DNSPERSIST01 = "dns-persist-01"` 分支与 `configureDNSPersist01Challenge` / `buildDNSPersist01Envs` / `newDNSPersist01ChallengeOptions` |
+| `internal/certacme/client_obtain.go` | `ObtainCertificateRequest` 新增三个可选字段 `DnsPersistIssuerDomainName` / `DnsPersistUntil` / `DnsPersistWait`；原质询 switch 换成一行 `configureChallenge(c.client.Challenge, request)` |
+| `internal/certacme/client_challenge_test.go` | **新增文件**：无外网单测（质询方式常量、未知质询方式报错文案、dns-01/http-01 未注册提供商报错、dns-persist-01 环境变量与选项、setter 错误透传） |
+| `internal/domain/workflow.go` | `AsBizApply()` 与 `WorkflowNodeConfigForBizApply` 追加可选字段 `dnsPersistIssuerDomainName` / `dnsPersistUntil` / `dnsPersistWait`（只加不改） |
+| `internal/domain/workflow_test.go` | **新增文件**：节点配置解析单测（dns-persist-01 新字段、旧节点零值、aws-acm 字段透传） |
+| `internal/workflow/engine/executor_bizapply.go` | `ObtainCertificateRequest` 构造处透传上述三个字段 |
+| `ui/src/components/workflow/designer/forms/BizApplyNodeConfigForm.tsx` | 质询方式新增 `DNS-PERSIST-01` 单选（IP 场景禁用）；dns-persist-01 下用 `Show` 卸载 provider / providerAccessId / providerConfig 嵌套字段，新增 `dnsPersistIssuerDomainName` / `dnsPersistWait` / `dnsPersistUntil` 字段与提示；`dnsPropagationWait` / `dnsPropagationTimeout` 在 dns-persist-01 下也显示；schema 枚举与 `superRefine` 同步（dns-persist-01 不校验 provider、禁止 IP） |
+| `ui/src/components/workflow/designer/forms/BizApplyNodeConfigFieldsProvider.tsx` | `useComponent` 的 `challenge` 参数类型扩为三段联合，新增 `"dns-persist-01"`（该模式无子组件） |
+| `ui/src/domain/workflow.ts` | `WorkflowNodeConfigForBizApply` 追加上述三个可选字段 |
+| `ui/src/i18n/resources/{zh,en}/nls.workflow.nodes.json` | 新增 `challenge_type.errmsg.no_ip_in_dnspersist01`、`challenge_type_dnspersist01.tips`、`dns_persist_issuer_domain_name`、`dns_persist_wait`、`dns_persist_until` |
+
+行为要点：
+
+- 后端 dns-persist-01 分支不读取 `Provider` / `ProviderAccessConfig` / `ProviderExtendedConfig`（该模式无 DNS API 提供商），也不要求前端提交这些字段。
+- lego v5.3.1 的 dns-persist-01 使用内置的非交互提供商（`internal/dnspersist`，经 `challenge.PersistentProvider` 接口注入），在 `SetDNSPersist01` 内部创建并读取环境变量：`DNSPERSIST_MANUAL_MODE=wait`（Certimate 无交互终端，不读 stdin）、`DNSPERSIST_MANUAL_WAIT`（= `dnsPersistWait`，未设置时 lego 默认 60 秒）、`DNSPERSIST_MANUAL_PROPAGATION_TIMEOUT`（复用 `dnsPropagationTimeout`，未设置时 lego 默认 60 秒）；因此先 `os.Setenv` 再调用 `SetDNSPersist01`。
+- `dnspersist01.SetDefaultClient(dnspersist01.NewClient(&dnspersist01.Options{RecursiveNameservers: request.Nameservers}))`，与 dns-01 一样复用 `nameservers`。
+- 选项与 dns-01 同构：`WithIssuerDomainName(request.DnsPersistIssuerDomainName)`（空串无操作；非空时须为 ACME 质询提供的 issuer-domain-name 之一，由 lego 规范化与校验）、`WithPersistUntil(time.Unix(dnsPersistUntil, 0))`（仅 `> 0` 时附加，同时进入 TXT 值的 `persistUntil=`）、`CondOptions(dnsPropagationWait > 0, PropagationWait(...))`、`CondOptions(len(nameservers) > 0 || dnsPropagationWait > 0, DisableAuthoritativeNssPropagationRequirement())`。
+- 若常驻 TXT 记录已存在且匹配，lego 不会调用 Persist（不等待）；否则在 wait 模式下等待并在日志中给出目标记录名与 TXT 值（不读标准输入），再轮询传播直到超时或通过。
+- `aws-acm` 路径完全未改动：`execObtainCertificate` 顶部的 `aws-acm` 分支仍在质询配置之前返回；UI 在该模式下卸载整段 challenge 区段，与 dns-persist-01 的 `Show` 互不影响。
+
+合并上游时的核对点：
+
+1. `internal/certacme/client_challenge.go`：上游若改动 `ObtainCertificate` 的质询 switch 或 `ObtainCertificateRequest` 字段，需把 `CHALLENGE_TYPE_DNSPERSIST01` 分支与 `configureDNSPersist01Challenge` 一并同步；模式必须保持固定为 `wait`。
+2. `internal/certacme/client_obtain.go`：确认仍是 `configureChallenge(c.client.Challenge, request)` 一行调用，未知质询方式报错文案不变。
+3. lego 升级时核对其 `internal/dnspersist/manual.go` 的环境变量名（`DNSPERSIST_MANUAL_MODE` / `DNSPERSIST_MANUAL_WAIT` / `DNSPERSIST_MANUAL_PROPAGATION_TIMEOUT`）、`SetDNSPersist01(opts ...dnspersist01.ChallengeOption) error` 签名，以及 `dnspersist01.Options = internal.Options` 的别名关系，以及提供商的默认值（超时 60 秒 / 轮询 2 秒）。
+4. `internal/domain/workflow.go` 与 `internal/workflow/engine/executor_bizapply.go`：三个 `dnsPersist*` 字段的解析、结构体定义与透传需同时存在，JSON 键与前端一致（`dnsPersistIssuerDomainName` / `dnsPersistUntil` / `dnsPersistWait`）。
+5. UI：`BizApplyNodeConfigForm.tsx` 的 `DNS-PERSIST-01` 单选、`Show when={fieldChallengeType !== CHALLENGE_TYPE_DNSPERSIST01}` 与 dns-persist-01 字段块、`superRefine` 中「dns-persist-01 不校验 provider」的条件在重排后需保留；`BizApplyNodeConfigFieldsProvider.tsx` 的 `challenge` 联合类型与 i18n 五组 key 中英文同时存在。
+6. 回归：`go test ./internal/certacme/... ./internal/domain/...` 与 `cd ui && npm run build`。
+
+

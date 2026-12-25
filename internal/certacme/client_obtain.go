@@ -10,17 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/certimate-go/certimate/internal/domain"
+	xcert "github.com/certimate-go/certimate/pkg/utils/cert"
 	"github.com/go-acme/lego/v5/acme"
 	"github.com/go-acme/lego/v5/certcrypto"
 	"github.com/go-acme/lego/v5/certificate"
-	"github.com/go-acme/lego/v5/challenge/dns01"
-	"github.com/go-acme/lego/v5/challenge/http01"
 	"github.com/go-acme/lego/v5/log"
 	"github.com/samber/lo"
-
-	"github.com/certimate-go/certimate/internal/certacme/certifiers"
-	"github.com/certimate-go/certimate/internal/domain"
-	xcert "github.com/certimate-go/certimate/pkg/utils/cert"
 )
 
 type ObtainCertificateRequest struct {
@@ -49,6 +45,11 @@ type ObtainCertificateRequest struct {
 	// HTTP-01 质询相关
 	HttpDelayWait int
 
+	// DNS-PERSIST-01 质询相关
+	DnsPersistIssuerDomainName string // issuer-domain-name，例如 pki.goog（为空时由 lego 自动选择）
+	DnsPersistUntil            int    // persistUntil，UNIX 时间戳（秒），<= 0 表示不写入 TXT 记录值
+	DnsPersistWait             int    // 非交互等待秒数（lego 的 DNSPERSIST_MANUAL_WAIT），<= 0 时使用 lego 默认值
+
 	// ACME 相关
 	PreferredChain string
 	ACMEProfile    string
@@ -76,63 +77,8 @@ func (c *ACMEClient) ObtainCertificate(ctx context.Context, request *ObtainCerti
 
 	os.Setenv("LEGO_DISABLE_CNAME_SUPPORT", strconv.FormatBool(request.DisableFollowCNAME))
 
-	const CHALLENGE_TYPE_DNS01 = "dns-01"
-	const CHALLENGE_TYPE_HTTP01 = "http-01"
-	switch strings.ToLower(request.ChallengeType) {
-	case CHALLENGE_TYPE_DNS01:
-		{
-			providerFactory, err := certifiers.ACMEDns01Registries.Get(domain.ACMEDns01ProviderType(request.Provider))
-			if err != nil {
-				return nil, err
-			}
-
-			provider, err := providerFactory(&certifiers.ProviderFactoryOptions{
-				ProviderAccessConfig:   request.ProviderAccessConfig,
-				ProviderExtendedConfig: request.ProviderExtendedConfig,
-				DnsPropagationTimeout:  request.DnsPropagationTimeout,
-				DnsTTL:                 request.DnsTTL,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("failed to initialize dns-01 provider '%s': %w", request.Provider, err)
-			}
-
-			opts := &dns01.Options{}
-			opts.RecursiveNameservers = request.Nameservers
-			dns01.SetDefaultClient(dns01.NewClient(opts))
-			c.client.Challenge.SetDNS01Provider(provider,
-				dns01.CondOptions(
-					request.DnsPropagationWait > 0,
-					dns01.PropagationWait(time.Duration(request.DnsPropagationWait)*time.Second, true),
-				),
-				dns01.CondOptions(
-					len(request.Nameservers) > 0 || request.DnsPropagationWait > 0,
-					dns01.DisableAuthoritativeNssPropagationRequirement(),
-				),
-			)
-		}
-
-	case CHALLENGE_TYPE_HTTP01:
-		{
-			providerFactory, err := certifiers.ACMEHttp01Registries.Get(domain.ACMEHttp01ProviderType(request.Provider))
-			if err != nil {
-				return nil, err
-			}
-
-			provider, err := providerFactory(&certifiers.ProviderFactoryOptions{
-				ProviderAccessConfig:   request.ProviderAccessConfig,
-				ProviderExtendedConfig: request.ProviderExtendedConfig,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("failed to initialize http-01 provider '%s': %w", request.Provider, err)
-			}
-
-			c.client.Challenge.SetHTTP01Provider(provider,
-				http01.SetDelay(time.Duration(request.HttpDelayWait)*time.Second),
-			)
-		}
-
-	default:
-		return nil, fmt.Errorf("unsupported challenge type: '%s'", request.ChallengeType)
+	if err := configureChallenge(c.client.Challenge, request); err != nil {
+		return nil, err
 	}
 
 	var privkey crypto.Signer
